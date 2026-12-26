@@ -9,6 +9,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export { supabase };
+export { isSupabaseConfigured } from "@/lib/supabase-env";
 
 /** The dedicated schema all application data lives in. */
 export const APP_SCHEMA = "lux";

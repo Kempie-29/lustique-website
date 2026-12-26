@@ -6,6 +6,7 @@ import { Button } from "@/components/primitives/Button";
 import { Field } from "@/components/primitives/Field";
 import { supabase } from "@/lib/supabase";
 import { homeForRole, useAuth } from "@/lib/auth/auth";
+import { isSupabaseConfigured } from "@/lib/supabase-env";
 
 type Mode = "magic" | "password";
 
@@ -27,6 +28,23 @@ export default function SignIn() {
       navigate(from ?? homeForRole(role), { replace: true });
     }
   }, [loading, user, role, from, navigate]);
+
+  if (!isSupabaseConfigured) {
+    return (
+      <>
+        <Seo title="Sign in" description="Sign in to your Lustique Co. portal." path="/signin" />
+        <section className="section auth-shell">
+          <div className="wrap--narrow auth-panel">
+            <h1 className="auth-panel__title">Your Lustique portal</h1>
+            <p className="muted">
+              The portal isn’t connected yet. Message the studio on WhatsApp and we’ll
+              help you straight away.
+            </p>
+          </div>
+        </section>
+      </>
+    );
+  }
 
   const handleMagicLink = async () => {
     setBusy(true);

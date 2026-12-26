@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { lux, supabase } from "@/lib/supabase";
+import { isSupabaseConfigured } from "@/lib/supabase-env";
 
 export type Role = "admin" | "artist" | "bride";
 
@@ -34,7 +34,15 @@ interface AuthValue {
 
 const AuthContext = createContext<AuthValue | undefined>(undefined);
 
+/**
+ * The Supabase client is imported on demand. The public marketing pages mount
+ * this provider but never sign anyone in, so loading the SDK lazily keeps it
+ * out of their initial bundle.
+ */
+const client = () => import("@/lib/supabase");
+
 async function loadProfile(userId: string): Promise<Profile | null> {
+  const { lux } = await client();
   const { data } = await lux().from("profiles").select("*").eq("id", userId).maybeSingle();
   return (data as Profile) ?? null;
 }
@@ -47,6 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
+    // No project configured: there is nothing to check, and the route guards
+    // render a "not connected" state instead of spinning forever.
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
+
     const apply = async (next: Session | null) => {
       if (!active) return;
       setSession(next);
@@ -58,20 +73,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    supabase.auth.getSession().then(async ({ data }) => {
-      await apply(data.session);
-      if (active) setLoading(false);
-    });
+    let unsubscribe: (() => void) | undefined;
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
-      // Defer: Supabase warns against calling other client methods synchronously
-      // inside this callback.
-      setTimeout(() => void apply(next), 0);
-    });
+    void (async () => {
+      const { supabase } = await client();
+
+      try {
+        const { data } = await supabase.auth.getSession();
+        await apply(data.session);
+      } catch {
+        // Unreachable project — fail closed rather than hanging on
+        // "Checking your account…" forever.
+      } finally {
+        if (active) setLoading(false);
+      }
+
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+        // Defer: Supabase warns against calling other client methods
+        // synchronously inside this callback.
+        setTimeout(() => void apply(next), 0);
+      });
+
+      unsubscribe = () => sub.subscription.unsubscribe();
+      if (!active) unsubscribe();
+    })();
 
     return () => {
       active = false;
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
@@ -86,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isArtist: role === "artist",
       loading,
       signOut: async () => {
+        const { supabase } = await client();
         await supabase.auth.signOut();
       },
       refreshProfile: async () => {

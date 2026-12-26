@@ -17,8 +17,7 @@ import {
   type FlowerGirlsUnder12Input,
   type EstimateLine,
 } from "@/lib/pricing";
-import { supabase } from "@/lib/supabase";
-import { createBookingRequest } from "@/lib/data/bookings";
+import { isSupabaseConfigured } from "@/lib/supabase-env";
 
 export interface EnquiryForm {
   occasion: Occasion;
@@ -40,13 +39,13 @@ export interface EnquiryForm {
   extraArtists: 0 | 1 | 2;
   event: EventInput;
   lesson: { attendees: number };
-    style: string;
-    inspirationUrl: string;
-    notes: string;
-    consent: boolean;
-    /** Whether the client chose to apply the active offer to their estimate. */
-    promoToggle: boolean;
-  }
+  style: string;
+  inspirationUrl: string;
+  notes: string;
+  consent: boolean;
+  /** Whether the client chose to apply the active offer to their estimate. */
+  promoToggle: boolean;
+}
 
 export interface EnquiryPayload extends EnquiryForm {
   submittedAt: string;
@@ -142,7 +141,17 @@ export function getEndpoint(): string | undefined {
  * local dev storage — the public estimator must never break because of it.
  */
 async function tryDatabase(payload: EnquiryPayload): Promise<SubmitResult | null> {
+  // Not configured: don't even try. The caller falls through to the endpoint or
+  // to the dev-mode store, and `submitEnquiry` reports the outcome honestly.
+  if (!isSupabaseConfigured) return null;
+
   try {
+    // Imported on demand so the SDK stays out of the public pages' bundle.
+    const [{ supabase }, { createBookingRequest }] = await Promise.all([
+      import("@/lib/supabase"),
+      import("@/lib/data/bookings"),
+    ]);
+
     const { data } = await supabase.auth.getUser();
     const userId = data.user?.id ?? null;
 
@@ -189,30 +198,39 @@ export async function submitEnquiry(payload: EnquiryPayload): Promise<SubmitResu
     }
   }
 
-  // Dev mode.
-  // eslint-disable-next-line no-console
-  console.info("[Lustique] enquiry (dev mode):", payload);
-  try {
-    const existing = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as unknown[];
-    existing.push(payload);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
-  } catch {
-    /* storage unavailable — the console log above is still the record */
+  // 3 · Dev mode: keep the payload on this machine so the form can be exercised
+  // without a backend.
+  if (import.meta.env.DEV) {
+    // eslint-disable-next-line no-console
+    console.info("[Lustique] enquiry (dev mode):", payload);
+    try {
+      const existing = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as unknown[];
+      existing.push(payload);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
+    } catch {
+      /* storage unavailable — the console log above is still the record */
+    }
+    return { ok: true, message: "Your enquiry is with us." };
   }
-  return { ok: true, message: "Your enquiry is with us." };
-  }
+
+  // Nothing accepted it. Never tell a bride her enquiry arrived when it did not.
+  return {
+    ok: false,
+    message: "We couldn't send your enquiry. Please try again or message us on WhatsApp.",
+  };
+}
   
-  export interface VenueMatchLog {
-    query: string;
-    matched: boolean;
-    source: "directory" | "here" | "band" | "none";
-    at: string;
-  }
-  
-  /**
-   * Optional analytics hook for venue resolution. There is no backend yet, so
-   * this is a no-op; wire it to `/api/venue-match-log` later with no other change.
-   */
-  export async function logVenueMatch(entry: VenueMatchLog): Promise<void> {
-    void entry;
-  }
+export interface VenueMatchLog {
+  query: string;
+  matched: boolean;
+  source: "directory" | "here" | "band" | "none";
+  at: string;
+}
+
+/**
+ * Optional analytics hook for venue resolution. There is no backend yet, so
+ * this is a no-op; wire it to `/api/venue-match-log` later with no other change.
+ */
+export async function logVenueMatch(entry: VenueMatchLog): Promise<void> {
+  void entry;
+}
