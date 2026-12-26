@@ -83,13 +83,30 @@ export async function fetchBookingRequests(): Promise<BookingRequest[]> {
 export async function createBookingRequest(
   input: BookingInput,
 ): Promise<{ ok: boolean; reference?: string; error?: string }> {
-  const { data, error } = await lux()
-    .from("booking_requests")
-    .insert(input)
-    .select("reference")
-    .single();
+  // Goes through the `submit_enquiry` RPC: anon has no table privileges, so the
+  // public site files an enquiry through this security-definer function, which
+  // returns the reference. (See supabase/migrations/0001_init.sql.)
+  const { data, error } = await lux().rpc("submit_enquiry", {
+    input: {
+      occasion: input.occasion ?? null,
+      full_name: input.full_name ?? null,
+      email: input.email ?? null,
+      mobile: input.mobile ?? null,
+      wedding_date: input.wedding_date ?? null,
+      venue_name: input.venue_name ?? null,
+      venue_address: input.venue_address ?? null,
+      estimate_total: input.estimate_total ?? null,
+      payload: input.payload ?? {},
+    },
+  });
+
   if (error) return { ok: false, error: error.message };
-  return { ok: true, reference: (data as { reference: string }).reference };
+
+  const result = data as { ok?: boolean; reference?: string } | null;
+  if (!result?.ok || !result.reference) {
+    return { ok: false, error: "The enquiry was not accepted." };
+  }
+  return { ok: true, reference: result.reference };
 }
 
 export async function updateBookingStatus(

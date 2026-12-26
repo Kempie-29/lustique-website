@@ -48,6 +48,32 @@ Server-only secrets (Supabase service role, Yoco, Resend, Google OAuth,
 Cloudflare) live in Supabase Edge Function secrets and **never** in `VITE_`
 variables.
 
+## Database (`lux` schema)
+
+The Supabase project is a fresh instance; everything app-specific lives in the
+`lux` schema — see `supabase/migrations/0001_init.sql` (7 artists seeded,
+`booking_requests`, `threads`, `messages`, `audit_log`, RLS).
+
+1. Paste each file in `supabase/migrations/` into the Supabase **SQL editor** and
+   run them in order.
+2. **Project Settings → API → Exposed schemas** → add `lux`. Without this
+   PostgREST cannot see the schema and every query 404s.
+3. Sign in once through `/signin`, then promote the owner:
+
+   ```sql
+   update lux.profiles set role = 'owner' where email = 'zandeline@…';
+   ```
+
+Access model: **anon has no table privileges at all** — it may only call
+`lux.submit_enquiry(jsonb)`, which files one enquiry and returns its reference.
+A bride sees her own rows, an artist sees what is assigned to her, the owner
+sees everything. A trigger stops anyone but the owner (or the service role)
+from changing a role.
+
+`SUPABASE_SERVICE_ROLE_KEY` is server-side only (it bypasses RLS): keep it in
+`.env.local` for local scripts and in Supabase Edge Function secrets for
+anything deployed. Never put it in a `VITE_` variable.
+
 ## How a booking flows
 
 ```
