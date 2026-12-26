@@ -61,7 +61,7 @@ The Supabase project is a fresh instance; everything app-specific lives in the
 3. Sign in once through `/signin`, then promote the owner:
 
    ```sql
-   update lux.profiles set role = 'owner' where email = 'zandeline@…';
+   update lux.profiles set role = 'admin' where email = 'zandeline@…';
    ```
 
 Access model: **anon has no table privileges at all** — it may only call

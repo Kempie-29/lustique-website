@@ -27,6 +27,9 @@ export const STATUS_LABELS: Record<string, string> = {
   new: "New request",
   reviewing: "In review",
   availability_confirmed: "Availability held",
+  quote_sent: "Quote sent",
+  awaiting_acceptance: "Awaiting acceptance",
+  accepted: "Quote accepted",
   awaiting_fee: "Awaiting booking fee",
   fee_paid: "Booking fee paid",
   contract_signed: "Contract signed",
@@ -34,6 +37,7 @@ export const STATUS_LABELS: Record<string, string> = {
   assigned: "Artist assigned",
   completed: "Completed",
   declined: "Declined",
+  expired: "Expired",
   cancelled: "Cancelled",
 };
 
@@ -42,6 +46,9 @@ export const STATUS_FLOW = [
   "new",
   "reviewing",
   "availability_confirmed",
+  "quote_sent",
+  "awaiting_acceptance",
+  "accepted",
   "awaiting_fee",
   "fee_paid",
   "contract_signed",
