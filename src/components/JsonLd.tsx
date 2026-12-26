@@ -21,7 +21,7 @@ export function JsonLd({ data }: JsonLdProps) {
 
 /** Hosted brand assets referenced from structured data. */
 const LOGO_URL = `${site.url}/assets/emblem.svg`;
-const SHARE_IMAGE_URL = `${site.url}/assets/og-image.svg`;
+const SHARE_IMAGE_URL = `${site.url}/assets/og-image.png`;
 
 /** Cheapest to most-expensive known figure, for `priceRange`. */
 function priceRange(): string {
