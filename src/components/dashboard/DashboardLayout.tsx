@@ -15,6 +15,7 @@ const SHARED_LINKS: RailLink[] = [
   { to: "/dashboard/availability", label: "Calendar" },
   { to: "/dashboard/reports", label: "Reports" },
   { to: "/dashboard/aria", label: "Aria" },
+  { to: "/dashboard/content", label: "Website" },
 ];
 
 /** Left-rail shell shared by the owner control panel and the artist workspace. */
