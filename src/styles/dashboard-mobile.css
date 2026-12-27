@@ -1,0 +1,91 @@
+/* Dashboard — bookings, quote composer, undo bar, phone bottom nav.
+   Loaded after components.css (see src/main.tsx). */
+
+.dash__notice { font-size: 0.9rem; color: var(--rose-ink); }
+
+.booking-list { display: grid; gap: var(--space-sm); }
+
+.booking-card {
+  display: grid;
+  gap: 0.5rem;
+  padding: var(--space-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-warm);
+}
+
+.booking-card__top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.booking-card__ref { display: block; font-size: 0.76rem; color: var(--ink-faint); letter-spacing: 0.06em; }
+.booking-card__meta { margin: 0; font-size: 0.9rem; color: var(--ink-soft); }
+
+.quote-composer { display: grid; gap: 0.5rem; }
+.quote-composer__label {
+  font-size: 0.74rem;
+  letter-spacing: var(--track-caption);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.quote-composer textarea {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--paper);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.quote-composer__hint { margin: 0; font-size: 0.8rem; }
+
+/* The 60-second hold-to-undo bar */
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--ivory);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.85rem;
+}
+.undo-bar__btn {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+/* Phone bottom nav: hidden on desktop, fixed above the home indicator on iPhone */
+.bottom-nav { display: none; }
+
+@media (max-width: 768px) {
+  .bottom-nav {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 50;
+    display: flex;
+    justify-content: space-around;
+    padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--line);
+  }
+  .bottom-nav a {
+    flex: 1;
+    padding: 0.6rem 0.25rem;
+    border-radius: 10px;
+    color: var(--ink-soft);
+    font-size: 0.78rem;
+    text-align: center;
+    text-decoration: none;
+  }
+  .bottom-nav a.active { color: var(--rose-deep); font-weight: 600; }
+  .dash__main { padding-bottom: 92px; }
+}

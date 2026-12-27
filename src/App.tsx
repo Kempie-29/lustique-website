@@ -36,6 +36,7 @@ const DashboardHome = lazy(() => import("@/pages/dashboard/DashboardHome"));
 const RequestsPage = lazy(() => import("@/pages/dashboard/RequestsPage"));
 const MessagesPage = lazy(() => import("@/pages/dashboard/MessagesPage"));
 const AvailabilityPage = lazy(() => import("@/pages/dashboard/AvailabilityPage"));
+const BookingsPage = lazy(() => import("@/pages/dashboard/BookingsPage"));
 const ArtistsPage = lazy(() => import("@/pages/dashboard/ArtistsPage"));
 
 function RouteFallback() {
@@ -102,6 +103,7 @@ const App = () => (
           >
             <Route index element={<DashboardHome />} />
             <Route path="requests" element={<RequestsPage />} />
+            <Route path="bookings" element={<BookingsPage />} />
             <Route path="messages" element={<MessagesPage />} />
             <Route path="availability" element={<AvailabilityPage />} />
             <Route

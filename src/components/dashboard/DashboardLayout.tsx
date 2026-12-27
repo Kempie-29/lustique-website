@@ -9,7 +9,8 @@ interface RailLink {
 }
 
 const SHARED_LINKS: RailLink[] = [
-  { to: "/dashboard/requests", label: "Requests & bookings" },
+  { to: "/dashboard/bookings", label: "Bookings & quotes" },
+  { to: "/dashboard/requests", label: "Requests" },
   { to: "/dashboard/messages", label: "Messages" },
   { to: "/dashboard/availability", label: "Calendar" },
 ];
@@ -56,6 +57,13 @@ export function DashboardLayout() {
           </button>
         </div>
       </aside>
+
+      <nav className="bottom-nav" aria-label="Dashboard shortcuts">
+        <NavLink to="/dashboard" end>Today</NavLink>
+        <NavLink to="/dashboard/bookings">Quotes</NavLink>
+        <NavLink to="/dashboard/requests">Requests</NavLink>
+        <NavLink to="/dashboard/messages">Inbox</NavLink>
+      </nav>
 
       <main className="dash__main" id="main">
         <Outlet />
