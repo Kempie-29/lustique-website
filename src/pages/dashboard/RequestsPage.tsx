@@ -14,6 +14,7 @@ import {
   type BookingRequest,
 } from "@/lib/data/bookings";
 import { fetchProfilesByRole } from "@/lib/data/profiles";
+import { assignArtist, setRequestStatus } from "@/lib/data/rpc";
 import { createThreadForRequest } from "@/lib/data/messages";
 import type { Profile } from "@/lib/auth/auth";
 
@@ -44,11 +45,10 @@ function Detail({ request, onSaved }: { request: BookingRequest; onSaved: () => 
   const save = async () => {
     setBusy(true);
     setNotice(null);
-    const result = await updateBookingStatus(
-      request.id,
-      status,
-      isAdmin ? artist || null : undefined,
-    );
+    const result = await setRequestStatus(request.id, status);
+    if (result.ok && isAdmin) {
+      await assignArtist(request.id, artist || null);
+    }
     if (result.ok && isAdmin && notes !== (request.notes ?? "")) {
           await updateBookingNotes(request.id, notes);
         }
