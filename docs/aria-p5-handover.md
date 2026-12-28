@@ -220,7 +220,7 @@ per-consumer scoped tokens, Lustique first.
 |---|---|---|
 | 1 | Broker scoping: `BROKER_CONSUMERS`, `/whoami`, scope checks | **done** — verified: `n8n-lux` gets 403 on `/debug/supa`, `mac-cli` 200, bogus token 401, `snapshot` 200 with the n8n token |
 | 3 | Supabase service key out of the chat path | **done** — `Look up profile` is now an HTTP GET of `lux.profiles` with the **caller's JWT** (no Supabase node, no service key). Verified: bride → 401, admin → 200 + reply. Aria active version `8e5100d5-c607-4265-8c30-7253d2ff785f` |
-| 2 | DeepSeek key out of n8n | **key relocated, one UI step left** — see below |
+| 2 | DeepSeek key out of n8n | **done** — key in Secrets Store, gateway + broker route live, `DeepSeek Flash` is an OpenAI Chat Model on `lux-llm-deepseek` (active version `e2f51fc7-885b-44cb-9a11-5a8d1a55f2de`). Verified: chat, `Propose a job` with a real enquiry reference, redaction intact |
 | 4 | Resend/Yoco routes, VPS tool routes (`cloudflared` tunnel) | not started (needs P7/P8 or a non-VPS consumer) |
 | 5 | Rotate the Supabase service key, rotate broker token, drop `SUPABASE_DB_URL` from `.env.local` | not started |
 
@@ -243,25 +243,25 @@ per-consumer scoped tokens, Lustique first.
   archived).
 
 **What Pieter still has to do (UI only):**
-1. **n8n → Credentials → new OpenAI credential `lux-llm-deepseek`**:
-   API Key = `LUX_BROKER_TOKEN_N8N`, **Base URL** =
-   `https://lux-broker.summer-cake-2b02.workers.dev/llm/deepseek`.
-   Then `DeepSeek Flash` becomes an OpenAI Chat Model node on that credential
-   and `lzl-DeepSeek-API` can be deleted.
+1. ~~OpenAI credential `lux-llm-deepseek`~~ — **done** (id
+   `R1S5UvTvFoW0vhoJ`); `DeepSeek Flash` now runs on it.
 2. **n8n → new Header Auth credential `lux-broker`** (Header `Authorization`,
    value `Bearer <LUX_BROKER_TOKEN_N8N>`) so the three schedules stop carrying
-   the token inline.
-3. Delete the now-unused credentials: `lzl-DeepSeek-API` (after 1),
+   the token inline. Not created yet.
+3. Delete the now-unused credentials: `lzl-DeepSeek-API`,
    `Lustique Co. Supabase`, `Supabase Service Role` (other project).
 4. **Rotate the DeepSeek key** — it was pasted into a chat to get it here;
    rotate in the DeepSeek console, then update the Secrets Store secret
-   `lux_deepseek_default` (the gateway reads the same secret, so nothing else
-   changes).
+   `lux_deepseek_default` (the gateway and the broker read the same secret, so
+   nothing else changes).
 
-**Also fixed today:** the Granite pass over-flagged ordinary words (it returned
-"today", which turned "what is on today?" into `[[PII_1]]`). `Apply model
-redactions` now only accepts an entity that contains a digit or capitalised
-words, and the prompt says not to list ordinary words/dates.
+**Redaction lessons (all fixed 2026-12-28).** The Granite pass over-flags, so
+`Apply model redactions` filters it: an entity must contain a digit or be a run
+of capitalised words (with `van/von/de/der` connectors allowed), weekday and
+month names are ignored, `LQ-…` references and UUIDs are whitelisted (Granite
+flagged the job reference as PII because it has digits), and tool arguments are
+never rehydrated — so Aria is told to reference the enquiry id/reference rather
+than copy names, e-mails or phones into a job payload.
 
 ## Hosting (Cloudflare Pages) — 2026-12-28
 
