@@ -11,6 +11,16 @@ move money or delete a record — those gates live in SQL (`send_quote`,
   - verify: `GET https://qvosevcuyturiconiegh.supabase.co/auth/v1/user` with
     `apikey: <publishable>` + that bearer → take `id` → query
     `lux.profiles` (service role) → require `role = 'admin'`; else 401.
+  - **Built and live** (2026-12-28, workflow `4uUB6KiSJiFY4t6S`):
+    `authentication: none` on the webhook (no shared secret — the JWT is the
+    gate), `responseMode: responseNode`. Path:
+    `Get auth user` (HTTP GET, `neverError`) → `Token valid?` (`$json.id`)
+    → ✗ `401 — invalid session`; ✓ `Look up profile` (Supabase node,
+    credential *Lustique Co. Supabase*, schema `lux`, table `profiles`,
+    `alwaysOutputData`) → `Admin?` (`role = admin`) → ✗ `401 — not admin`;
+    ✓ `Aria` → `Respond 200` `{ "reply": … }`.
+    Responses: 401 `{"error":"unauthorized"}` (no/bad token),
+    401 `{"error":"forbidden"}` (not admin), 200 `{"reply":"…"}`.
 - **Schedule** (later): hourly sweep at :05, brief 06:30, reflection Mon 06:00.
 
 ## Per turn
@@ -65,6 +75,9 @@ questions that resurface).
 
 ## Status
 
-Spec complete, **workflow not yet created in n8n**. Next session: build it with
-the n8n SDK (`validate_workflow` → `create_workflow_from_code`), then wire the
-dashboard chat panel to the webhook.
+Workflow **built and live** — `LUX — Aria (PA)`, id `4uUB6KiSJiFY4t6S`
+(project *Pieter Kemp*), published. Live today: `POST /webhook/lux/aria` →
+Supabase JWT → `lux.profiles.role = 'admin'` gate → AI Agent "Aria" →
+`deepseek-flash`. Still open in P5: snapshot injection, redaction lane,
+`enqueue` tool, the three scheduled workflows, and the dashboard chat panel
+(see `docs/aria-p5-handover.md`).

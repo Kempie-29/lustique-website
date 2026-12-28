@@ -16,15 +16,22 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
 
 ## Remaining P5 tasks — check each off
 
-- [~] **1. Auth gate on the webhook.** DONE (2026-12-27): webhook set to
-  `authentication: headerAuth` with credential "Header Auth account" →
-  verified 403 with no header and with a bogus header. REMAINING: the Supabase
-  JWT + `role = 'admin'` check below.
-  In the workflow, before Aria runs: HTTP GET
-  `https://qvosevcuyturiconiegh.supabase.co/auth/v1/user` with
-  `apikey: <publishable>` + `Authorization: Bearer {{ $json.headers.authorization }}`
-  → take `id` → query `lux.profiles` (service role) → require `role = 'admin'`,
-  else respond 401. *Accept: a non-admin or bogus token gets 401; admin gets a reply.*
+- [x] **1. Auth gate on the webhook.** DONE (2026-12-28). The shared
+  `X-Agent-Auth-Token` header is gone (a browser cannot hold it, and the
+  dashboard panel sends only the user's Supabase token) — the webhook is now
+  `authentication: none` and the **Supabase JWT is the gate**:
+  `Chat — Aria` → `Get auth user` (GET `/auth/v1/user`, `apikey: <publishable>`,
+  `Authorization: Bearer {{ incoming }}`, `neverError`) → `Token valid?`
+  (`$json.id`) → false ⇒ `401 — invalid session`;
+  → `Look up profile` (Supabase node, credential **Lustique Co. Supabase**,
+  schema `lux`, table `profiles`, filter `id = <uid>`, `alwaysOutputData`)
+  → `Admin?` (`role = admin`) → false ⇒ `401 — not admin`;
+  → `Aria` → `Respond 200` `{ "reply": … }`. Webhook `responseMode: responseNode`.
+  **Verified live** (`POST /webhook/lux/aria`, active version
+  `8771a6b3-e38f-4cef-819f-b1bc6e80be25`): no header ⇒ 401 `unauthorized`;
+  bogus token ⇒ 401 `unauthorized`; valid bride token ⇒ 401 `forbidden`;
+  admin token ⇒ 200 `{"reply":"…"}` (throwaway user created, promoted, then
+  deleted — `lux.profiles` is back to the two real admins).
 
 - [ ] **2. Snapshot into her context.** HTTP POST
   `https://qvosevcuyturiconiegh.supabase.co/rest/v1/rpc/snapshot`,
