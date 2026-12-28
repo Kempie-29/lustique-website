@@ -176,6 +176,7 @@ service-role key lives now; n8n never sees it.
 | `GET /notifications/since?hours=N&limit=M` | titles only, for the dedupe check |
 | `POST /notifications` | insert `agent_notifications` (object or array; severity validated) |
 | `POST /reflections` | insert `agent_reflections` (proposal only) |
+| `POST /llm/deepseek/chat/completions`, `GET /llm/deepseek/models` | OpenAI-compatible passthrough (scope `llm`); DeepSeek key comes from the Secrets Store binding `DEEPSEEK_API_KEY` |
 | `GET /debug/supa` | two fixed probes, tells you if the key/URL still work |
 
 Auth: `Authorization: Bearer <consumer token>` on everything except `/health`.
@@ -219,23 +220,43 @@ per-consumer scoped tokens, Lustique first.
 |---|---|---|
 | 1 | Broker scoping: `BROKER_CONSUMERS`, `/whoami`, scope checks | **done** — verified: `n8n-lux` gets 403 on `/debug/supa`, `mac-cli` 200, bogus token 401, `snapshot` 200 with the n8n token |
 | 3 | Supabase service key out of the chat path | **done** — `Look up profile` is now an HTTP GET of `lux.profiles` with the **caller's JWT** (no Supabase node, no service key). Verified: bride → 401, admin → 200 + reply. Aria active version `8e5100d5-c607-4265-8c30-7253d2ff785f` |
-| 2 | DeepSeek key → AI Gateway (BYOK) + Custom Model Endpoint node | **blocked on the key** — n8n never reveals a credential, so the DeepSeek key must be copied out of n8n's credential UI by Pieter |
+| 2 | DeepSeek key out of n8n | **key relocated, one UI step left** — see below |
 | 4 | Resend/Yoco routes, VPS tool routes (`cloudflared` tunnel) | not started (needs P7/P8 or a non-VPS consumer) |
 | 5 | Rotate the Supabase service key, rotate broker token, drop `SUPABASE_DB_URL` from `.env.local` | not started |
 
-**What Pieter still has to do (UI only, ~2 min):**
-1. Copy the DeepSeek key out of n8n → `lzl-DeepSeek-API` and store it in
-   Cloudflare **AI Gateway → gateway `lux` → Provider Keys → DeepSeek**
-   (BYOK keeps it in Secrets Store; the gateway must be *authenticated*).
-2. In n8n create **Header Auth** credential `lux-broker`
-   (Header `Authorization`, value `Bearer <LUX_BROKER_TOKEN_N8N>`) — then the
-   three schedules can stop carrying the token inline.
-3. In n8n create a **Custom Model Endpoint** credential `lux-llm-deepseek`
-   (Base URL = the gateway's DeepSeek URL, auth = header
-   `cf-aig-authorization: Bearer <gateway token>`) — then `DeepSeek Flash`
-   becomes a Custom Endpoint Chat Model and `lzl-DeepSeek-API` can be deleted.
-4. Delete the now-unused n8n credentials: `lzl-DeepSeek-API` (after step 3),
+**Phase 2 detail (2026-12-28).**
+- AI Gateway **`lux`** created in the account: authenticated, `byok_only`,
+  rate limit 120/60s, using the existing `default_secrets_store`.
+- The DeepSeek key is a **Secrets Store** secret: `lux_deepseek_default`
+  (scopes `ai_gateway` + `workers`), registered as the gateway's `deepseek`
+  provider key (`default` alias) — the gateway's own `…/test` endpoint answered
+  `status: valid`.
+- Gateway auth tokens are **dashboard-only** (no API endpoint), so n8n goes via
+  the **broker** instead: new route `POST /llm/deepseek/chat/completions`
+  (and `GET /llm/deepseek/models`), scope **`llm`**, key read from the Secrets
+  Store binding `DEEPSEEK_API_KEY` — it never leaves Cloudflare in a request.
+  Verified: chat completion returns `pong`, `deepseek-flash` and `deepseek-chat`
+  both accepted, other sub-paths 403, no token 401.
+- Mechanism proven for the swap: `lmChatOpenAi` v1.3 (`responsesApiEnabled:
+  false`) + an **OpenAI**-type credential holding a custom **Base URL** answers
+  correctly (probe run against the VPS Ollama credential → `pong`; probe
+  archived).
+
+**What Pieter still has to do (UI only):**
+1. **n8n → Credentials → new OpenAI credential `lux-llm-deepseek`**:
+   API Key = `LUX_BROKER_TOKEN_N8N`, **Base URL** =
+   `https://lux-broker.summer-cake-2b02.workers.dev/llm/deepseek`.
+   Then `DeepSeek Flash` becomes an OpenAI Chat Model node on that credential
+   and `lzl-DeepSeek-API` can be deleted.
+2. **n8n → new Header Auth credential `lux-broker`** (Header `Authorization`,
+   value `Bearer <LUX_BROKER_TOKEN_N8N>`) so the three schedules stop carrying
+   the token inline.
+3. Delete the now-unused credentials: `lzl-DeepSeek-API` (after 1),
    `Lustique Co. Supabase`, `Supabase Service Role` (other project).
+4. **Rotate the DeepSeek key** — it was pasted into a chat to get it here;
+   rotate in the DeepSeek console, then update the Secrets Store secret
+   `lux_deepseek_default` (the gateway reads the same secret, so nothing else
+   changes).
 
 **Also fixed today:** the Granite pass over-flagged ordinary words (it returned
 "today", which turned "what is on today?" into `[[PII_1]]`). `Apply model

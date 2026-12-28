@@ -18,12 +18,20 @@
  *    POST /notifications  {title,body,severity}  -> queued for the Aria screen
  *    POST /reflections    {week_start,critique,proposal} -> agent_reflections
  *
+ * Scope `llm` (OpenAI-compatible passthrough; the provider key stays here):
+ *    POST /llm/deepseek/chat/completions
+ *    GET  /llm/deepseek/models
+ *
  * Any valid token:
  *    GET  /whoami                            -> { name, scopes }
  * Scope `admin`:
  *    GET  /debug/supa                        -> two Supabase probes
  * Public:
  *    GET  /health                            -> { ok: true }
+ *
+ * Bindings: SUPABASE_URL (plain), SUPABASE_SERVICE_ROLE_KEY (secret),
+ *           BROKER_CONSUMERS (secret), DEEPSEEK_API_KEY (Secrets Store binding
+ *           `lux_deepseek_default`, scopes ai_gateway + workers).
  */
 
 const RPC_ALLOW = new Set(["snapshot", "revenue_summary"]);
@@ -90,6 +98,34 @@ async function handle(request, env) {
         probes.push({ path, status: res.status, head: (await res.text()).slice(0, 120) });
       }
       return json({ probes });
+    }
+
+    // POST /llm/deepseek/* — OpenAI-compatible passthrough. The provider key is a
+    // Secrets Store binding, so it never travels with a request or lands in n8n.
+    if (url.pathname.startsWith("/llm/deepseek/")) {
+      if (!may("llm")) return json({ error: "forbidden", need: "llm" }, 403);
+      const sub = url.pathname.slice("/llm/deepseek".length);
+      const allowed =
+        (request.method === "POST" && sub === "/chat/completions") ||
+        (request.method === "GET" && sub === "/models");
+      if (!allowed) return json({ error: "not_allowed", path: sub }, 403);
+      const providerKey = await env.DEEPSEEK_API_KEY.get();
+      const res = await fetch(`https://api.deepseek.com${sub}`, {
+        method: request.method,
+        headers: {
+          Authorization: `Bearer ${providerKey}`,
+          "Content-Type": "application/json",
+        },
+        body: request.method === "GET" ? undefined : await request.text(),
+      });
+      // Stream it straight back: the chat-model nodes may ask for SSE.
+      return new Response(res.body, {
+        status: res.status,
+        headers: {
+          "Content-Type": res.headers.get("content-type") || "application/json",
+          "Cache-Control": "no-store",
+        },
+      });
     }
 
     // Everything below is the agent lane.
