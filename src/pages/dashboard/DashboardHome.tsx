@@ -1,13 +1,35 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Seo } from "@/components/Seo";
 import { StatusPill } from "@/components/dashboard/StatusPill";
 import { useAuth } from "@/lib/auth/auth";
 import { useBookings } from "@/hooks/useBookings";
 import { formatZar } from "@/lib/format";
+import { fetchSnapshot, type Snapshot } from "@/lib/data/rpc";
 
 export default function DashboardHome() {
   const { profile, isAdmin } = useAuth();
   const { requests, loading, error } = useBookings();
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [snapError, setSnapError] = useState<string | null>(null);
+
+  // The owner's headline figures come from lux.snapshot() — the same numbers
+  // Aria reads — so the dashboard and the agent can never disagree.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    void (async () => {
+      try {
+        const s = await fetchSnapshot();
+        if (active) setSnap(s);
+      } catch (e) {
+        if (active) setSnapError(e instanceof Error ? e.message : "Could not load the summary.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
 
   const open = requests.filter(
     (r) => !["completed", "declined", "cancelled"].includes(r.status),
@@ -19,6 +41,13 @@ export default function DashboardHome() {
   const confirmed = requests.filter((r) => ["confirmed", "assigned"].includes(r.status)).length;
 
   const first = profile?.full_name?.split(" ")[0] ?? "there";
+
+  // snapshot() when it answered for the owner, otherwise the list we already have.
+  const fromSnap = isAdmin && snap !== null;
+  const statNew = fromSnap ? snap.new_enquiries : open.length;
+  const statAwaiting = fromSnap ? snap.awaiting_acceptance : awaiting;
+  const statConfirmed = fromSnap ? snap.confirmed_upcoming : confirmed;
+  const statPipeline = fromSnap ? Number(snap.pipeline_value ?? 0) : pipeline;
 
   return (
     <>
@@ -34,23 +63,24 @@ export default function DashboardHome() {
       </header>
 
       {error ? <p className="dash__error">{error}</p> : null}
+      {snapError ? <p className="dash__error">{snapError}</p> : null}
 
       <div className="dash__stats">
         <div className="dash__stat">
-          <span className="dash__stat-label">Open requests</span>
-          <strong>{loading ? "—" : open.length}</strong>
+          <span className="dash__stat-label">New enquiries</span>
+          <strong>{loading ? "—" : statNew}</strong>
         </div>
         <div className="dash__stat">
-          <span className="dash__stat-label">Awaiting action</span>
-          <strong>{loading ? "—" : awaiting}</strong>
+          <span className="dash__stat-label">{isAdmin ? "Awaiting acceptance" : "Awaiting action"}</span>
+          <strong>{loading ? "—" : statAwaiting}</strong>
         </div>
         <div className="dash__stat">
-          <span className="dash__stat-label">Confirmed</span>
-          <strong>{loading ? "—" : confirmed}</strong>
+          <span className="dash__stat-label">{isAdmin ? "Confirmed upcoming" : "Confirmed"}</span>
+          <strong>{loading ? "—" : statConfirmed}</strong>
         </div>
         <div className="dash__stat">
           <span className="dash__stat-label">Open pipeline</span>
-          <strong>{loading ? "—" : formatZar(pipeline)}</strong>
+          <strong>{loading ? "—" : formatZar(statPipeline)}</strong>
         </div>
       </div>
 

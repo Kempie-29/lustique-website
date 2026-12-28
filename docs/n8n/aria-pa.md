@@ -90,8 +90,13 @@ reflection `0 6 * * 1` (`feIwq5zxgUexiocS`). Each reads `lux.snapshot()` and
 writes `lux.agent_notifications`; the reflection also writes
 `lux.agent_reflections` (proposals only).
 
-Not yet wired: the Granite (VPS Ollama) leg of the redaction pass — today it is
-the regex backstop only (e-mails, SA ID numbers, SA phone numbers, client names
-already in `lux.booking_requests`). The service key used by the three scheduled
-workflows is inlined; it should move to an n8n credential. See
-`docs/aria-p5-handover.md` → "Open after P5".
+Redaction lane: `Client names` → `Redact before DeepSeek` (e-mails, SA ID
+numbers, SA phone numbers, plus any name / venue / address on file) → `Granite
+PII pass` (Ollama `granite3.1-dense:2b`, `onError: continueRegularOutput`) →
+`Apply model redactions` → `Aria` → `Rehydrate reply`. The Granite node is wired
+but the model is **not installed on the VPS Ollama** — it returns
+`model not found` and the regex result stands. `ollama pull granite3.1-dense:2b`
+on the VPS turns the NER leg on with no n8n change.
+
+The service key used by the three scheduled workflows is inlined; it should move
+to an n8n credential. See `docs/aria-p5-handover.md` → "Open after P5".

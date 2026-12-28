@@ -44,16 +44,24 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
   been answering as a bare model). Verified: "what's on today?" → real figures,
   `llm.tokens.in` 35 → 324.
 
-- [~] **3. Redaction before DeepSeek.** PARTIAL (2026-12-28). Built as a regex
-  backstop in-workflow: `Client names` (GET `booking_requests?select=full_name`
-  with the admin JWT) → `Redact before DeepSeek` swaps e-mails, SA ID numbers,
-  SA phone numbers and any client name on file for `[[EMAIL_1]]`-style
-  placeholders → `Aria` → `Rehydrate reply` puts the real values back. Verified
-  with a PII message: the raw model response contains the placeholders only, the
-  reply to Zandeline is rehydrated. **Still open:** the VPS Granite (Ollama) leg
-  (no Granite credential exists in n8n yet) and name coverage beyond what is in
-  `lux.booking_requests` — a name said in chat that is not on file still reaches
-  DeepSeek. Addresses are not redacted either.
+- [x] **3. Redaction before DeepSeek.** DONE (2026-12-28) — with one external
+  requirement (see below). Lane: `Client names` (GET `booking_requests`
+  `select=full_name,venue_name,venue_address,email,mobile`, admin JWT) →
+  `Redact before DeepSeek` (regex: e-mails, SA ID numbers, SA phone numbers, plus
+  any name / venue / address on file → `[[EMAIL_1]]`-style placeholders) →
+  `Granite PII pass` (Ollama `granite3.1-dense:2b` on the VPS, `onError:
+  continueRegularOutput`, returns `{"entities":[…]}`) → `Apply model redactions`
+  (merges those into the map) → `Aria` → `Rehydrate reply`.
+  Verified with a message carrying on-file PII (name, venue, address, e-mail,
+  phone): the raw model output contains **placeholders only** and Zandeline's
+  reply is rehydrated. The Granite node currently degrades cleanly — it returns
+  `{"error":"model 'granite3.1-dense:2b' not found"}` and the regex result stands.
+  **Requirement:** the VPS Ollama has no chat model installed at all (probed 8
+  tags: granite3 / 3-dense / 3.1-dense / 3.2 / 3.3, qwen2.5:0.5b, qwen3:0.6b,
+  qwen3.5:0.8b, llama3.2:1b — all "model not found"; the `nomic-embed-text`
+  ollamaApi credential reaches it fine). Run `ollama pull granite3.1-dense:2b` on
+  the VPS and the NER leg switches on with no further change; until then, a name
+  said in chat that is **not** on file still reaches DeepSeek.
 
 - [x] **4. Tools.** DONE (2026-12-28). `0008_propose.sql` adds `lux.propose(kind,
   title, body, payload, dedupe)`: admin/service only, kinds limited to
@@ -90,18 +98,32 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
 
 ## Open after P5 (do these next)
 
-- **Granite leg of redaction** + name/address coverage (see task 3 above).
+- **Pull the Granite model on the VPS** — `ollama pull granite3.1-dense:2b`.
+  Nothing to change in n8n; the `Granite PII pass` node starts returning entities
+  and `Apply model redactions` starts using them (also add the `[[PII_n]]`
+  placeholders to Aria's privacy paragraph if you want her told about them).
 - **Service key is inlined** in the three scheduled workflows (n8n flags
-  `HARDCODED_CREDENTIALS`) — move it into an n8n *Header Auth (templated)*
-  credential: `apikey: <service_role>` + `Authorization: Bearer <service_role>`.
-  The "Supabase Service Role" credential that exists belongs to a *different*
-  project, which is why it was not reused.
+  `HARDCODED_CREDENTIALS`) — move it into one n8n *Header Auth (templated)*
+  credential: `apikey: <service_role>` + `Authorization: Bearer <service_role>`
+  (the tooling here has no credential-create call, so this is a 1-minute UI job).
+  The existing "Supabase Service Role" credential belongs to a *different*
+  project, which is why it is not reused.
 - The inert `httpHeaderAuth` credential reference is still attached to the Aria
   webhook node (`authentication: none` makes it a no-op).
 - `0007` was needed because `lux.current_role()` had no EXECUTE grant for
   `authenticated`, so every RLS policy that calls it raised `42501` — the
   dashboard's list reads (bookings, notifications, usage) were broken for an
   admin. Applied and verified.
+- Overview now reads `lux.snapshot()` for its four headline figures (owner only;
+  artists keep the list-based numbers), so the dashboard and Aria can't drift.
+
+## Known gaps deliberately left for later phases
+
+- `agent_usage` is never written yet, so "Last 7 days of model use" on the Aria
+  screen stays empty (n8n keeps token counts in node run metadata, not in the
+  item payload, so recording it needs a small node after the agent).
+- No Approve/Reject UI for `agent_suggestions` (Aria's proposals land there; the
+  Aria screen still lists `agent_notifications` only).
 
 
 ## Guardrails — do not weaken
