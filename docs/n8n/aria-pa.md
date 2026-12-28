@@ -76,7 +76,8 @@ questions that resurface).
 ## Status
 
 **Built and live** (2026-12-28) — `LUX — Aria (PA)`, id `4uUB6KiSJiFY4t6S`
-(project *Pieter Kemp*), active version `90e5d196-eca2-4814-96b8-7192861de0b7`.
+(project *Pieter Kemp*), 18 nodes, active version
+`dbbb8867-72e0-4ce1-b39f-ec85b829d7d1`.
 
 Chat path: `POST /webhook/lux/aria` → verify Supabase JWT → `lux.profiles.role =
 'admin'` → `lux.snapshot()` → redact → AI Agent "Aria" (`options.systemMessage`
