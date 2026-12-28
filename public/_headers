@@ -1,0 +1,17 @@
+# Cloudflare Pages headers — mirrors the rules in vercel.json so the site
+# behaves the same whichever host serves it.
+# Docs: https://developers.cloudflare.com/pages/configuration/headers/
+#
+# One rule per header: Pages *joins* the value of every matching rule, so a
+# hashed-bundle rule would stack a second Cache-Control onto this one. Seven
+# days is safe because Vite fingerprints every bundle filename.
+
+/assets/*
+  Cache-Control: public, max-age=604800
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload

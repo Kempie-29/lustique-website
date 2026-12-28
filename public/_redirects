@@ -1,0 +1,6 @@
+# Cloudflare Pages SPA fallback — the prerender step writes real HTML for the
+# marketing routes; every other path (dashboard, portal, sign-in, a booking
+# link) is served by the app shell, exactly as the Vercel rewrite did.
+# Docs: https://developers.cloudflare.com/pages/configuration/redirects/
+
+/* /index.html 200

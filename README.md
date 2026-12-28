@@ -16,7 +16,7 @@ the single source of truth for the roster).
 | API | Supabase Edge Functions (Deno/TypeScript) — one contract for the dashboard and the agent |
 | Data | Supabase Postgres (`lux` schema) + RLS |
 | Orchestration / PA agent | n8n (AI agent + schedules + email/calendar/Yoco) |
-| Hosting | Vercel (`vercel.json` rewrites every route to the SPA) |
+| Hosting | Cloudflare Pages (`public/_headers` + `public/_redirects`; `vercel.json` kept for Vercel previews) |
 
 Everything is TypeScript. n8n **never** touches the database directly — it calls
 the API, so the site, the dashboard and the agent can never drift apart.

@@ -140,4 +140,43 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
 - Overview still uses client-side maths instead of `snapshot()`.
 - Hold-to-confirm gesture (currently two-tap), PWA install + web push.
 - Rotate the DB password, revoke the shared Supabase token.
-- P9: merge `rebuild` → `main`, push, confirm Vercel.
+- P9: merge `rebuild` → `main`, push, cut the site over to Cloudflare Pages (see
+  "Hosting" below).
+
+## Hosting (Cloudflare Pages) — 2026-12-28
+
+**Where things stand.** `lustiqueco.co.za` and `staging.lustiqueco.co.za` are
+CNAMEs to `lustique-site.pages.dev`, `www.` to `lustique.pages.dev` — i.e. the
+public site already resolves to Cloudflare Pages, not to the VPS. But those
+Pages projects are **stale** (last built 2026-08-31 from the old monorepo,
+build `npm run build --workspace site` → `site/dist`), they are **direct-upload**
+(`source: null`, not Git-connected), so nothing deploys them automatically.
+
+**What the rebuild uses.** New project **`lustique-rebuild`** in the account
+`d5ae10088a019ff6975fcbe128f8e0be`, production branch `rebuild`, live at
+<https://lustique-rebuild.pages.dev>. Build output is `dist` (root Vite app,
+`pnpm build` runs `vite build` + `scripts/prerender.mjs` → 20 prerendered
+pages). `public/_headers` and `public/_redirects` in the repo carry what
+`vercel.json` used to do (security headers, `/assets/*` caching, SPA fallback).
+
+**Deploy:**
+```bash
+pnpm build
+CLOUDFLARE_ACCOUNT_ID=d5ae10088a019ff6975fcbe128f8e0be \
+CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_KEY" \
+  npx wrangler@4 pages deploy dist --project-name=lustique-rebuild --branch=rebuild
+```
+(`CLOUDFLARE_API_KEY` in `.env.local` can drive the Pages API/wrangler as long as
+`CLOUDFLARE_ACCOUNT_ID` is set — wrangler cannot look the account up itself.)
+
+**Cut-over (P9), still to do:** point the `lustiqueco.co.za`, `staging.` and
+`www.` CNAMEs at `lustique-rebuild.pages.dev` (or delete the old projects and
+rename), then drop `vercel.json` if Vercel previews are no longer wanted.
+
+**Known wrinkle:** Pages "pretty URLs" 308 `/services` → `/services/`, because
+the prerender writes `<route>/index.html`. The sitemap uses the no-slash form.
+Either accept the redirect or change `scripts/prerender.mjs` to emit
+`<route>.html`.
+
+**Not to be confused with:** the site *is* on Cloudflare; the VPS only runs n8n.
+
