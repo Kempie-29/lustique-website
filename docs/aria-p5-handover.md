@@ -44,24 +44,20 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
   been answering as a bare model). Verified: "what's on today?" → real figures,
   `llm.tokens.in` 35 → 324.
 
-- [x] **3. Redaction before DeepSeek.** DONE (2026-12-28) — with one external
-  requirement (see below). Lane: `Client names` (GET `booking_requests`
-  `select=full_name,venue_name,venue_address,email,mobile`, admin JWT) →
-  `Redact before DeepSeek` (regex: e-mails, SA ID numbers, SA phone numbers, plus
-  any name / venue / address on file → `[[EMAIL_1]]`-style placeholders) →
-  `Granite PII pass` (Ollama `granite3.1-dense:2b` on the VPS, `onError:
-  continueRegularOutput`, returns `{"entities":[…]}`) → `Apply model redactions`
-  (merges those into the map) → `Aria` → `Rehydrate reply`.
-  Verified with a message carrying on-file PII (name, venue, address, e-mail,
-  phone): the raw model output contains **placeholders only** and Zandeline's
-  reply is rehydrated. The Granite node currently degrades cleanly — it returns
-  `{"error":"model 'granite3.1-dense:2b' not found"}` and the regex result stands.
-  **Requirement:** the VPS Ollama has no chat model installed at all (probed 8
-  tags: granite3 / 3-dense / 3.1-dense / 3.2 / 3.3, qwen2.5:0.5b, qwen3:0.6b,
-  qwen3.5:0.8b, llama3.2:1b — all "model not found"; the `nomic-embed-text`
-  ollamaApi credential reaches it fine). Run `ollama pull granite3.1-dense:2b` on
-  the VPS and the NER leg switches on with no further change; until then, a name
-  said in chat that is **not** on file still reaches DeepSeek.
+- [x] **3. Redaction before DeepSeek.** DONE (2026-12-28). Lane: `Client names`
+  (GET `booking_requests` `select=full_name,venue_name,venue_address,email,mobile`,
+  admin JWT) → `Redact before DeepSeek` (regex: e-mails, SA ID numbers, SA phone
+  numbers, plus any name / venue / address on file → `[[EMAIL_1]]`-style
+  placeholders) → `Granite PII pass` (Ollama `granite3.1-dense:2b`, `format: json`,
+  `onError: continueRegularOutput`) → `Apply model redactions` (merges the model's
+  `entities` into the map as `[[PII_n]]`) → `Aria` → `Rehydrate reply`.
+  **Granite is installed** on the VPS (`lzs-ollama`, pulled 2026-12-28, 1.6 GB).
+  Verified end to end with two names that are **not** on file: Granite returned
+  them, the message reached DeepSeek as `[[PII_3]]` / `[[PII_4]]`, the raw model
+  output contains placeholders only, and Zandeline's reply was rehydrated.
+  Two parser quirks handled in `Apply model redactions`: the model sometimes
+  answers with a python-style list inside a string (`"['A', 'B']"`) and it echoes
+  bracketed placeholders back as entities — both are normalised/skipped.
 
 - [x] **4. Tools.** DONE (2026-12-28). `0008_propose.sql` adds `lux.propose(kind,
   title, body, payload, dedupe)`: admin/service only, kinds limited to
@@ -96,12 +92,36 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
   `docs/n8n/aria-pa.md` Status updated. Remaining phases: **P6** content editing,
   **P7** money, **P8** growth, **P9** go-live (none of P6–P9 is specced yet).
 
+## VPS access (from the Mac) — 2026-12-28
+
+`ssh cline-vps` already works: the alias in `~/.ssh/config` uses the dedicated
+non-root user **cline** (in the `docker` group) on `lzs-automation-vps1`
+(`100.110.93.113`, Tailscale), key `~/.ssh/cline_vps`. Revoke with
+`ssh vps 'userdel -r cline'` — nothing else uses that user.
+
+What runs there (Docker, all bound to 127.0.0.1):
+
+| Container | Port | Notes |
+|---|---|---|
+| `lzs-ollama` | 11434 | Ollama — the `nomic-embed-text` n8n credential points here; `granite3.1-dense:2b` pulled 2026-12-28 |
+| `lzs-searxng` | 8080 | SearXNG |
+| `lzs-browserless` | 3000 | Browserless |
+| `n8n-main` | 5678 | the n8n instance the workflows live on |
+
+`cloudflared` is already installed on the host (`/usr/local/bin/cloudflared`)
+and there is a `zero-cloudflared` container — so exposing the three tool ports
+to the broker Worker is a tunnel + Access service token away. n8n itself is on
+the same box, so it can reach `127.0.0.1:11434` etc. directly; the **Worker**
+cannot (it needs the tunnel), which is the only reason the broker routes for
+`/ollama/*`, `/search/*`, `/render/*` are not built yet.
+
+Ollama housekeeping: `docker exec lzs-ollama ollama list` /
+`docker exec lzs-ollama ollama pull <model>`.
+
 ## Open after P5 (do these next)
 
-- **Pull the Granite model on the VPS** — `ollama pull granite3.1-dense:2b`.
-  Nothing to change in n8n; the `Granite PII pass` node starts returning entities
-  and `Apply model redactions` starts using them (also add the `[[PII_n]]`
-  placeholders to Aria's privacy paragraph if you want her told about them).
+- ~~Pull the Granite model~~ — **done 2026-12-28** (`granite3.1-dense:2b` in
+  `lzs-ollama`). The NER leg is live; see task 3 above.
 - ~~Service key inlined~~ — **done, see "Secrets broker (lux-broker)"**. The
   three scheduled workflows now carry only the broker token; n8n still warns
   `HARDCODED_CREDENTIALS` for that header (it is a scoped, rotatable token, not
