@@ -102,12 +102,10 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
   Nothing to change in n8n; the `Granite PII pass` node starts returning entities
   and `Apply model redactions` starts using them (also add the `[[PII_n]]`
   placeholders to Aria's privacy paragraph if you want her told about them).
-- **Service key is inlined** in the three scheduled workflows (n8n flags
-  `HARDCODED_CREDENTIALS`) — move it into one n8n *Header Auth (templated)*
-  credential: `apikey: <service_role>` + `Authorization: Bearer <service_role>`
-  (the tooling here has no credential-create call, so this is a 1-minute UI job).
-  The existing "Supabase Service Role" credential belongs to a *different*
-  project, which is why it is not reused.
+- ~~Service key inlined~~ — **done, see "Secrets broker (lux-broker)"**. The
+  three scheduled workflows now carry only the broker token; n8n still warns
+  `HARDCODED_CREDENTIALS` for that header (it is a scoped, rotatable token, not
+  the master key).
 - The inert `httpHeaderAuth` credential reference is still attached to the Aria
   webhook node (`authentication: none` makes it a no-op).
 - `0007` was needed because `lux.current_role()` had no EXECUTE grant for
@@ -142,6 +140,47 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
 - Rotate the DB password, revoke the shared Supabase token.
 - P9: merge `rebuild` → `main`, push, cut the site over to Cloudflare Pages (see
   "Hosting" below).
+
+## Secrets broker (lux-broker) — 2026-12-28
+
+A Cloudflare Worker, source in `workers/lux-broker/`, live at
+**`https://lux-broker.summer-cake-2b02.workers.dev`** (account
+`d5ae10088a019ff6975fcbe128f8e0be`). It is the only place the Supabase
+service-role key lives now; n8n never sees it.
+
+| Route | What it does |
+|---|---|
+| `GET /health` | `{ok:true}` — no auth, for uptime checks |
+| `POST /rpc/snapshot` | `lux.snapshot()` |
+| `POST /rpc/revenue_summary` | `lux.revenue_summary()` (body `{p_from,p_to}`) |
+| `GET /notifications/since?hours=N&limit=M` | titles only, for the dedupe check |
+| `POST /notifications` | insert `agent_notifications` (object or array; severity validated) |
+| `POST /reflections` | insert `agent_reflections` (proposal only) |
+| `GET /debug/supa` | two fixed probes, tells you if the key/URL still work |
+
+Auth: `Authorization: Bearer <BROKER_TOKEN>` on everything except `/health`;
+anything not in the table is 403/404, so a leaked token can only read the
+snapshot/revenue numbers, add a notification and add a reflection.
+
+- **Secrets in the Worker:** `BROKER_TOKEN`,
+  `SUPABASE_SERVICE_ROLE_KEY`; var `SUPABASE_URL`.
+- **Token:** `LUX_BROKER_TOKEN` in `.env.local`. Rotate with
+  `wrangler secret put BROKER_TOKEN` (or the API) and update the three
+  scheduled workflows — they are the only consumers.
+- **Deploy:** `cd workers/lux-broker && npx wrangler@4 deploy` (needs
+  `CLOUDFLARE_ACCOUNT_ID` + a token with *Workers Scripts: Edit*; the
+  `CLOUDFLARE_API_KEY` in `.env.local` has Pages but not Workers, so the last
+  two deploys went through the Cloudflare API with a module upload).
+- **`workers.dev` flakiness:** for ~1–2 minutes after a deploy, requests can
+  return **404 `error code: 1042`** — that is Cloudflare saying the new version
+  has not reached that colo yet. Not a bug; wait and retry.
+- **Next (not built yet):** the same Worker is where the VPS tools and the LLM
+  keys should live — `POST /llm/deepseek/*` (inject the DeepSeek key, speak
+  OpenAI-compatible so n8n's OpenAI node can point its base URL at the broker),
+  `GET /search/*` → SearXNG, `POST /render/*` → Browserless, `POST /ollama/*` →
+  the VPS Ollama. Those need the VPS reachable from Cloudflare (a
+  `cloudflared` tunnel with an Access service token), which is why it is not
+  done yet.
 
 ## Hosting (Cloudflare Pages) — 2026-12-28
 

@@ -99,5 +99,6 @@ but the model is **not installed on the VPS Ollama** — it returns
 `model not found` and the regex result stands. `ollama pull granite3.1-dense:2b`
 on the VPS turns the NER leg on with no n8n change.
 
-The service key used by the three scheduled workflows is inlined; it should move
-to an n8n credential. See `docs/aria-p5-handover.md` → "Open after P5".
+The three scheduled workflows do not carry the Supabase service key: they call
+the **lux-broker** Worker (`workers/lux-broker/`) with a scoped bearer token and
+it injects the key. See `docs/aria-p5-handover.md` → "Secrets broker".

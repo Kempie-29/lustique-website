@@ -31,3 +31,6 @@ dist-ssr
 .dyad/
 .codeboarding/
 supabase/.temp/
+
+# wrangler local state
+.wrangler/

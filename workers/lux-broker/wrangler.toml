@@ -1,0 +1,11 @@
+name = "lux-broker"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+SUPABASE_URL = "https://qvosevcuyturiconiegh.supabase.co"
+
+# Secrets (set with `wrangler secret put`, never in this file):
+#   BROKER_TOKEN               — the token n8n sends as `Authorization: Bearer …`
+#   SUPABASE_SERVICE_ROLE_KEY  — the key that must never sit in a workflow again

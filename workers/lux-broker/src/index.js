@@ -1,0 +1,163 @@
+/**
+ * lux-broker — the only place the Supabase service-role key lives.
+ *
+ * n8n (Aria's scheduled workflows, later the VPS tool lane) holds a low-value
+ * bearer token and calls this Worker; the Worker adds the service key, pins the
+ * `lux` schema and forwards only the handful of calls Aria is allowed to make.
+ * Anything not on the allow-list is a 404/403 — a leaked broker token cannot
+ * read a client list or write outside the agent tables.
+ *
+ * Auth:    Authorization: Bearer <BROKER_TOKEN>
+ * Secrets: BROKER_TOKEN, SUPABASE_SERVICE_ROLE_KEY
+ * Vars:    SUPABASE_URL
+ *
+ *    GET  /health                          -> { ok: true }              (no auth)
+ *    POST /rpc/snapshot                    -> lux.snapshot()
+ *    POST /rpc/revenue_summary {p_from,p_to} -> lux.revenue_summary()
+ *    GET  /notifications/since?hours=N     -> [{ title }] for the dedupe check
+ *    POST /notifications  {title,body,severity}  -> queued for the Aria screen
+ *    POST /reflections    {week_start,critique,proposal} -> agent_reflections
+ */
+
+const RPC_ALLOW = new Set(["snapshot", "revenue_summary"]);
+const SEVERITIES = new Set(["info", "attention", "urgent"]);
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await handle(request, env);
+    } catch (e) {
+      return json({ error: "worker_exception", message: String((e && e.stack) || e) }, 500);
+    }
+  },
+};
+
+async function handle(request, env) {
+  {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health") return json({ ok: true });
+
+    if (url.pathname === "/debug/supa") {
+      const auth = request.headers.get("authorization") || "";
+      if (auth !== `Bearer ${env.BROKER_TOKEN}`) return json({ error: "unauthorized" }, 401);
+      const probes = [];
+      for (const path of ["/rest/v1/", "/rest/v1/rpc/snapshot"]) {
+        const res = await fetch(`${env.SUPABASE_URL}${path}`, {
+          method: path.endsWith("snapshot") ? "POST" : "GET",
+          headers: {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+            "Content-Profile": "lux",
+            "Accept-Profile": "lux",
+            "Content-Type": "application/json",
+          },
+          body: path.endsWith("snapshot") ? "{}" : undefined,
+        });
+        probes.push({ path, status: res.status, head: (await res.text()).slice(0, 120) });
+      }
+      return json({ probes });
+    }
+
+    const auth = request.headers.get("authorization") || "";
+    if (!env.BROKER_TOKEN || auth !== `Bearer ${env.BROKER_TOKEN}`) {
+      return json({ error: "unauthorized" }, 401);
+    }
+
+    const supabase = (path, init = {}) =>
+      fetch(`${env.SUPABASE_URL}${path}`, {
+        ...init,
+        headers: {
+          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          "Content-Profile": "lux",
+          "Accept-Profile": "lux",
+          "Content-Type": "application/json",
+          ...(init.headers || {}),
+        },
+      });
+
+    // POST /rpc/:fn — the two read-only RPCs the schedules need.
+    if (request.method === "POST" && url.pathname.startsWith("/rpc/")) {
+      const fn = url.pathname.slice("/rpc/".length);
+      if (!RPC_ALLOW.has(fn)) return json({ error: "not_allowed", fn }, 403);
+      const body = await request.text();
+      const res = await supabase(`/rest/v1/rpc/${fn}`, { method: "POST", body: body || "{}" });
+      return relay(res);
+    }
+
+    // GET /notifications/since?hours=N&limit=M — titles only, for dedupe.
+    if (request.method === "GET" && url.pathname === "/notifications/since") {
+      const hours = clamp(url.searchParams.get("hours"), 24, 1, 24 * 30);
+      const limit = clamp(url.searchParams.get("limit"), 200, 1, 1000);
+      const since = new Date(Date.now() - hours * 3600_000).toISOString();
+      const res = await supabase(
+        `/rest/v1/agent_notifications?select=title&created_at=gte.${since}&limit=${limit}`,
+      );
+      return relay(res);
+    }
+
+    // POST /notifications — what the Aria screen shows under "For your attention".
+    if (request.method === "POST" && url.pathname === "/notifications") {
+      const input = await request.json().catch(() => null);
+      const rows = (Array.isArray(input) ? input : [input])
+        .filter(Boolean)
+        .map((r) => ({
+          title: String(r.title || "").trim().slice(0, 200),
+          body: r.body == null ? null : String(r.body).slice(0, 4000),
+          severity: SEVERITIES.has(r.severity) ? r.severity : "info",
+        }));
+      if (!rows.length || rows.some((r) => !r.title)) {
+        return json({ error: "title_required" }, 400);
+      }
+      const res = await supabase("/rest/v1/agent_notifications", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(rows),
+      });
+      if (!res.ok) return relay(res);
+      return json({ ok: true, inserted: rows.length }, 201);
+    }
+
+    // POST /reflections — the weekly reflection (proposal only).
+    if (request.method === "POST" && url.pathname === "/reflections") {
+      const r = await request.json().catch(() => null);
+      if (!r || !r.week_start) return json({ error: "week_start_required" }, 400);
+      const row = {
+        week_start: String(r.week_start).slice(0, 10),
+        critique: r.critique == null ? null : String(r.critique).slice(0, 8000),
+        proposal: r.proposal ?? null,
+      };
+      const res = await supabase("/rest/v1/agent_reflections", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(row),
+      });
+      if (!res.ok) return relay(res);
+      return json({ ok: true }, 201);
+    }
+
+    return json({ error: "not_found" }, 404);
+  }
+}
+
+function clamp(raw, fallback, min, max) {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
+}
+
+function json(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function relay(res) {
+  const text = await res.text();
+  return new Response(text === "" ? "{}" : text, {
+    status: res.ok ? 200 : res.status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
