@@ -178,9 +178,16 @@ service-role key lives now; n8n never sees it.
 | `POST /reflections` | insert `agent_reflections` (proposal only) |
 | `GET /debug/supa` | two fixed probes, tells you if the key/URL still work |
 
-Auth: `Authorization: Bearer <BROKER_TOKEN>` on everything except `/health`;
-anything not in the table is 403/404, so a leaked token can only read the
-snapshot/revenue numbers, add a notification and add a reflection.
+Auth: `Authorization: Bearer <consumer token>` on everything except `/health`.
+Tokens are **per consumer and scoped** (`BROKER_CONSUMERS` secret: sha256(token)
+→ `{name, scopes}`; raw tokens are never stored). `supabase.agent` covers the
+five routes above; `admin` is only for `/debug/supa`; `GET /whoami` returns
+`{name, scopes}` for any valid token. Anything not on the table is 403/404, so a
+leaked token can only do what its scopes name.
+
+Current consumers: **`n8n-lux`** (`supabase.agent`) — the three schedules;
+**`mac-cli`** (`supabase.agent`, `admin`) — local scripts, in `.env.local` as
+`LUX_BROKER_TOKEN` (the n8n token is `LUX_BROKER_TOKEN_N8N`).
 
 - **Secrets in the Worker:** `BROKER_TOKEN`,
   `SUPABASE_SERVICE_ROLE_KEY`; var `SUPABASE_URL`.
@@ -201,6 +208,39 @@ snapshot/revenue numbers, add a notification and add a reflection.
   the VPS Ollama. Those need the VPS reachable from Cloudflare (a
   `cloudflared` tunnel with an Access service token), which is why it is not
   done yet.
+
+## Secrets migration — status (2026-12-28)
+
+Plan: `keys → broker` (app secrets) and `LLM keys → Cloudflare AI Gateway BYOK`.
+Decision taken: AI Gateway for LLMs (fallback: broker `/llm/*` passthrough),
+per-consumer scoped tokens, Lustique first.
+
+| Phase | What | State |
+|---|---|---|
+| 1 | Broker scoping: `BROKER_CONSUMERS`, `/whoami`, scope checks | **done** — verified: `n8n-lux` gets 403 on `/debug/supa`, `mac-cli` 200, bogus token 401, `snapshot` 200 with the n8n token |
+| 3 | Supabase service key out of the chat path | **done** — `Look up profile` is now an HTTP GET of `lux.profiles` with the **caller's JWT** (no Supabase node, no service key). Verified: bride → 401, admin → 200 + reply. Aria active version `8e5100d5-c607-4265-8c30-7253d2ff785f` |
+| 2 | DeepSeek key → AI Gateway (BYOK) + Custom Model Endpoint node | **blocked on the key** — n8n never reveals a credential, so the DeepSeek key must be copied out of n8n's credential UI by Pieter |
+| 4 | Resend/Yoco routes, VPS tool routes (`cloudflared` tunnel) | not started (needs P7/P8 or a non-VPS consumer) |
+| 5 | Rotate the Supabase service key, rotate broker token, drop `SUPABASE_DB_URL` from `.env.local` | not started |
+
+**What Pieter still has to do (UI only, ~2 min):**
+1. Copy the DeepSeek key out of n8n → `lzl-DeepSeek-API` and store it in
+   Cloudflare **AI Gateway → gateway `lux` → Provider Keys → DeepSeek**
+   (BYOK keeps it in Secrets Store; the gateway must be *authenticated*).
+2. In n8n create **Header Auth** credential `lux-broker`
+   (Header `Authorization`, value `Bearer <LUX_BROKER_TOKEN_N8N>`) — then the
+   three schedules can stop carrying the token inline.
+3. In n8n create a **Custom Model Endpoint** credential `lux-llm-deepseek`
+   (Base URL = the gateway's DeepSeek URL, auth = header
+   `cf-aig-authorization: Bearer <gateway token>`) — then `DeepSeek Flash`
+   becomes a Custom Endpoint Chat Model and `lzl-DeepSeek-API` can be deleted.
+4. Delete the now-unused n8n credentials: `lzl-DeepSeek-API` (after step 3),
+   `Lustique Co. Supabase`, `Supabase Service Role` (other project).
+
+**Also fixed today:** the Granite pass over-flagged ordinary words (it returned
+"today", which turned "what is on today?" into `[[PII_1]]`). `Apply model
+redactions` now only accepts an entity that contains a digit or capitalised
+words, and the prompt says not to list ordinary words/dates.
 
 ## Hosting (Cloudflare Pages) — 2026-12-28
 

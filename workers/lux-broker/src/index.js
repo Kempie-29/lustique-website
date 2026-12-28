@@ -1,22 +1,29 @@
 /**
- * lux-broker — the only place the Supabase service-role key lives.
+ * lux-broker — the only place the app secrets live.
  *
- * n8n (Aria's scheduled workflows, later the VPS tool lane) holds a low-value
- * bearer token and calls this Worker; the Worker adds the service key, pins the
- * `lux` schema and forwards only the handful of calls Aria is allowed to make.
- * Anything not on the allow-list is a 404/403 — a leaked broker token cannot
- * read a client list or write outside the agent tables.
+ * Consumers hold a low-value bearer token; the Worker adds the Supabase service
+ * key, pins the `lux` schema, and forwards only the handful of calls each
+ * consumer's *scope* allows. Anything not on the allow-list is a 404/403 — a
+ * leaked token can only do the tiny set of things its scopes name.
  *
- * Auth:    Authorization: Bearer <BROKER_TOKEN>
- * Secrets: BROKER_TOKEN, SUPABASE_SERVICE_ROLE_KEY
+ * Auth:    Authorization: Bearer <consumer token>
+ * Secrets: BROKER_CONSUMERS   JSON: { "<sha256(token)>": { name, scopes[] } }
+ *          SUPABASE_SERVICE_ROLE_KEY
  * Vars:    SUPABASE_URL
  *
- *    GET  /health                          -> { ok: true }              (no auth)
- *    POST /rpc/snapshot                    -> lux.snapshot()
+ * Scope `supabase.agent`:
+ *    POST /rpc/snapshot                      -> lux.snapshot()
  *    POST /rpc/revenue_summary {p_from,p_to} -> lux.revenue_summary()
- *    GET  /notifications/since?hours=N     -> [{ title }] for the dedupe check
+ *    GET  /notifications/since?hours=N       -> [{ title }] for the dedupe check
  *    POST /notifications  {title,body,severity}  -> queued for the Aria screen
  *    POST /reflections    {week_start,critique,proposal} -> agent_reflections
+ *
+ * Any valid token:
+ *    GET  /whoami                            -> { name, scopes }
+ * Scope `admin`:
+ *    GET  /debug/supa                        -> two Supabase probes
+ * Public:
+ *    GET  /health                            -> { ok: true }
  */
 
 const RPC_ALLOW = new Set(["snapshot", "revenue_summary"]);
@@ -32,15 +39,41 @@ export default {
   },
 };
 
+async function sha256Hex(input) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function identify(request, env) {
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token || !env.BROKER_CONSUMERS) return null;
+  let table;
+  try {
+    table = JSON.parse(env.BROKER_CONSUMERS);
+  } catch {
+    return null;
+  }
+  const hit = table[await sha256Hex(token)];
+  if (!hit) return null;
+  if (hit.expires && Date.parse(hit.expires) < Date.now()) return null;
+  return { name: hit.name || "unknown", scopes: Array.isArray(hit.scopes) ? hit.scopes : [] };
+}
+
 async function handle(request, env) {
   {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") return json({ ok: true });
 
+    const who = await identify(request, env);
+    if (!who) return json({ error: "unauthorized" }, 401);
+    const may = (scope) => who.scopes.includes(scope);
+
+    if (url.pathname === "/whoami") return json(who);
+
     if (url.pathname === "/debug/supa") {
-      const auth = request.headers.get("authorization") || "";
-      if (auth !== `Bearer ${env.BROKER_TOKEN}`) return json({ error: "unauthorized" }, 401);
+      if (!may("admin")) return json({ error: "forbidden", need: "admin" }, 403);
       const probes = [];
       for (const path of ["/rest/v1/", "/rest/v1/rpc/snapshot"]) {
         const res = await fetch(`${env.SUPABASE_URL}${path}`, {
@@ -59,10 +92,8 @@ async function handle(request, env) {
       return json({ probes });
     }
 
-    const auth = request.headers.get("authorization") || "";
-    if (!env.BROKER_TOKEN || auth !== `Bearer ${env.BROKER_TOKEN}`) {
-      return json({ error: "unauthorized" }, 401);
-    }
+    // Everything below is the agent lane.
+    if (!may("supabase.agent")) return json({ error: "forbidden", need: "supabase.agent" }, 403);
 
     const supabase = (path, init = {}) =>
       fetch(`${env.SUPABASE_URL}${path}`, {
