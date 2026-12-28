@@ -33,36 +33,76 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
   admin token ⇒ 200 `{"reply":"…"}` (throwaway user created, promoted, then
   deleted — `lux.profiles` is back to the two real admins).
 
-- [ ] **2. Snapshot into her context.** HTTP POST
-  `https://qvosevcuyturiconiegh.supabase.co/rest/v1/rpc/snapshot`,
-  headers `Content-Profile: lux` + service role, body `{}` → inject the JSON
-  into Aria's system message (stable prompt first, snapshot last, for DeepSeek
-  cache hits). *Accept: "what's on today?" returns real numbers.*
+- [x] **2. Snapshot into her context.** DONE (2026-12-28). `Get snapshot` (HTTP
+  POST `/rest/v1/rpc/snapshot`, `Content-Profile: lux`) runs with the verified
+  admin's **own JWT** — `snapshot()` is granted to `authenticated` and is
+  `security definer`, so no service key is needed on the chat path. The JSON is
+  appended **last** in `options.systemMessage` (stable house rules first → DeepSeek
+  prefix cache), with a rule that every number must come from it.
+  Also fixed: agent v3.1 reads the system prompt from `options.systemMessage`; the
+  top-level `systemMessage` the workflow carried was silently ignored (Aria had
+  been answering as a bare model). Verified: "what's on today?" → real figures,
+  `llm.tokens.in` 35 → 324.
 
-- [ ] **3. Redaction before DeepSeek.** Local pass on the VPS (Granite via
-  Ollama, regex backstop) replacing names / phones / emails / addresses with
-  placeholders; re-hydrate in code after the model replies.
-  *Accept: no client PII leaves for DeepSeek (log the outbound prompt once to check).*
+- [~] **3. Redaction before DeepSeek.** PARTIAL (2026-12-28). Built as a regex
+  backstop in-workflow: `Client names` (GET `booking_requests?select=full_name`
+  with the admin JWT) → `Redact before DeepSeek` swaps e-mails, SA ID numbers,
+  SA phone numbers and any client name on file for `[[EMAIL_1]]`-style
+  placeholders → `Aria` → `Rehydrate reply` puts the real values back. Verified
+  with a PII message: the raw model response contains the placeholders only, the
+  reply to Zandeline is rehydrated. **Still open:** the VPS Granite (Ollama) leg
+  (no Granite credential exists in n8n yet) and name coverage beyond what is in
+  `lux.booking_requests` — a name said in chat that is not on file still reaches
+  DeepSeek. Addresses are not redacted either.
 
-- [ ] **4. Tools.** Aria gets `enqueue('draft_quote' | 'research' | 'invoice_build',
-  payload, dedupe)` and nothing else. She may *propose*; `send_quote` stays
-  human-only (already enforced in SQL). *Accept: "draft a quote for X" creates a
-  job and a suggestion; no outbox row appears.*
+- [x] **4. Tools.** DONE (2026-12-28). `0008_propose.sql` adds `lux.propose(kind,
+  title, body, payload, dedupe)`: admin/service only, kinds limited to
+  `draft_quote | invoice_build | research` (anything else raises), queues a job
+  and records an `agent_suggestions` row + audit entry. Aria has one tool —
+  `Propose a job` (`httpRequestTool`, `$fromAI` args, caller JWT). Verified:
+  "draft a quote for …" → 1 job (`queued`) + 1 suggestion (`open`), **0 rows in
+  `lux.outbox`**.
 
-- [ ] **5. The three scheduled workflows.** hourly sweep (at :05, time-based
-  conditions only, dedupe keys), 06:30 morning brief, Monday 06:00 weekly
-  reflection (writes `agent_reflections`, proposal only). Each calls
-  `lux.snapshot()` and posts to `lux.agent_notifications`.
-  *Accept: brief appears in the dashboard Aria screen ("For your attention").*
+- [x] **5. The three scheduled workflows.** DONE (2026-12-28), all published in
+  project *Pieter Kemp*, timezone `Africa/Johannesburg`:
+  - `LUX — Aria hourly sweep` **`G6wTdsotocIRNiYy`** (cron `5 * * * *`)
+  - `LUX — Aria morning brief` **`0aRnb6l5F0TdrRab`** (cron `30 6 * * *`)
+  - `LUX — Aria weekly reflection` **`feIwq5zxgUexiocS`** (cron `0 6 * * 1`)
+  Each reads `lux.snapshot()` with the service key, dedupes against
+  `agent_notifications` from the last 20 h / 12 h / 7 days (title match), and
+  posts only what is due. The reflection writes `lux.agent_reflections`
+  (`week_start`, `critique`, `proposal` — proposals only, never applied).
+  Verified by manual runs: the brief landed in the dashboard Aria screen under
+  "For your attention", a second run produced **no** duplicate, the reflection
+  wrote one row + one notification.
 
-- [ ] **6. Dashboard chat panel** on `/dashboard/aria`: textarea + send →
-  `POST https://n8n.layerzerostudios.com/webhook/lux/aria` with the user's
-  Supabase access token as `Authorization: Bearer …`; render the reply; mobile
-  first (iPhone 15). *Accept: Zandeline can chat from her phone and get an answer.*
+- [x] **6. Dashboard chat panel** DONE (2026-12-28). `src/pages/dashboard/AriaPage.tsx`:
+  "Ask Aria" panel (reuses the `.chat*` classes), textarea + Send, POST
+  `{ message }` to the webhook with `Authorization: Bearer <session access_token>`
+  (`VITE_ARIA_WEBHOOK_URL` overrides the host), renders the reply, surfaces the
+  401 message, hidden for non-admins. Verified in Chrome at iPhone-15 viewport
+  (393×852, mobile+touch): signed in as an admin, asked "what's on today?", got
+  the snapshot answer rendered.
 
-- [ ] **7. Close out:** commit, update `docs/n8n/aria-pa.md` Status to "built +
-  live", and report remaining phases (P6 content editing, P7 money, P8 growth,
-  P9 go-live).
+- [x] **7. Close out:** DONE (2026-12-28) — committed on `rebuild`,
+  `docs/n8n/aria-pa.md` Status updated. Remaining phases: **P6** content editing,
+  **P7** money, **P8** growth, **P9** go-live (none of P6–P9 is specced yet).
+
+## Open after P5 (do these next)
+
+- **Granite leg of redaction** + name/address coverage (see task 3 above).
+- **Service key is inlined** in the three scheduled workflows (n8n flags
+  `HARDCODED_CREDENTIALS`) — move it into an n8n *Header Auth (templated)*
+  credential: `apikey: <service_role>` + `Authorization: Bearer <service_role>`.
+  The "Supabase Service Role" credential that exists belongs to a *different*
+  project, which is why it was not reused.
+- The inert `httpHeaderAuth` credential reference is still attached to the Aria
+  webhook node (`authentication: none` makes it a no-op).
+- `0007` was needed because `lux.current_role()` had no EXECUTE grant for
+  `authenticated`, so every RLS policy that calls it raised `42501` — the
+  dashboard's list reads (bookings, notifications, usage) were broken for an
+  admin. Applied and verified.
+
 
 ## Guardrails — do not weaken
 

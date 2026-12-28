@@ -75,9 +75,23 @@ questions that resurface).
 
 ## Status
 
-Workflow **built and live** — `LUX — Aria (PA)`, id `4uUB6KiSJiFY4t6S`
-(project *Pieter Kemp*), published. Live today: `POST /webhook/lux/aria` →
-Supabase JWT → `lux.profiles.role = 'admin'` gate → AI Agent "Aria" →
-`deepseek-flash`. Still open in P5: snapshot injection, redaction lane,
-`enqueue` tool, the three scheduled workflows, and the dashboard chat panel
-(see `docs/aria-p5-handover.md`).
+**Built and live** (2026-12-28) — `LUX — Aria (PA)`, id `4uUB6KiSJiFY4t6S`
+(project *Pieter Kemp*), active version `90e5d196-eca2-4814-96b8-7192861de0b7`.
+
+Chat path: `POST /webhook/lux/aria` → verify Supabase JWT → `lux.profiles.role =
+'admin'` → `lux.snapshot()` → redact → AI Agent "Aria" (`options.systemMessage`
+holds the house rules + the live snapshot) with one tool, `Propose a job`
+(`lux.propose`) → rehydrate → `{ "reply": … }`. Dashboard panel on
+`/dashboard/aria`.
+
+Schedules (all published, `Africa/Johannesburg`): hourly sweep `5 * * * *`
+(`G6wTdsotocIRNiYy`), morning brief `30 6 * * *` (`0aRnb6l5F0TdrRab`), weekly
+reflection `0 6 * * 1` (`feIwq5zxgUexiocS`). Each reads `lux.snapshot()` and
+writes `lux.agent_notifications`; the reflection also writes
+`lux.agent_reflections` (proposals only).
+
+Not yet wired: the Granite (VPS Ollama) leg of the redaction pass — today it is
+the regex backstop only (e-mails, SA ID numbers, SA phone numbers, client names
+already in `lux.booking_requests`). The service key used by the three scheduled
+workflows is inlined; it should move to an n8n credential. See
+`docs/aria-p5-handover.md` → "Open after P5".
