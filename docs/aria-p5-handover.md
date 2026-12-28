@@ -16,7 +16,10 @@ Everything is on branch `rebuild`. The DB URL is in `.env.local` (`SUPABASE_DB_U
 
 ## Remaining P5 tasks — check each off
 
-- [ ] **1. Auth gate on the webhook.** The webhook is currently open.
+- [~] **1. Auth gate on the webhook.** DONE (2026-12-27): webhook set to
+  `authentication: headerAuth` with credential "Header Auth account" →
+  verified 403 with no header and with a bogus header. REMAINING: the Supabase
+  JWT + `role = 'admin'` check below.
   In the workflow, before Aria runs: HTTP GET
   `https://qvosevcuyturiconiegh.supabase.co/auth/v1/user` with
   `apikey: <publishable>` + `Authorization: Bearer {{ $json.headers.authorization }}`
