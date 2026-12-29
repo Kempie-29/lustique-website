@@ -1,6 +1,8 @@
 # P6 — Website content editing
 
-**Status:** spec only (not started). Written 2026-12-29.
+**Status:** **shipped 2026-12-29** — migration `0009_website_editing.sql`, build-time
+snapshot (`scripts/pull-content.mjs`), runtime read (`src/lib/siteContent.ts`),
+Website screen with three tabs. See "What shipped" at the bottom.
 **Goal:** Zandeline can change what the site says and shows — copy, packages,
 photos — from the dashboard, instead of asking for a code change.
 
@@ -22,25 +24,25 @@ photos — from the dashboard, instead of asking for a code change.
 - The site is **prerendered at build time** (`vite build` + `scripts/prerender.mjs`
   → `dist`) and served as static files from Cloudflare Pages (`lustique-rebuild`).
 
-## The one design decision to settle first
+## The one design decision to settle first — decided
 
-Because the site is prerendered, "editable content" has to reach the page either
-at **build time** or at **run time**. Recommendation: **both, by content type.**
+The spec originally proposed "Publish → rebuild". **What shipped instead: the
+site reads the database at runtime**, because `scripts/prerender.mjs` only swaps
+the `<head>` — the body of every page is rendered by React on the client anyway,
+so a rebuild buys nothing for the body copy.
 
-| Content | Path | Why |
-|---|---|---|
-| Core marketing copy (headline, about, policies, FAQ, pricing table) | **Publish → rebuild** | must be in the HTML for SEO and first paint |
-| Portfolio photos, testimonials, products | **Publish → rebuild**, with a client-side fetch fallback | same reason; the fallback keeps old content visible during the ~1 min rebuild |
-| Anything urgent (banner, "closed for December") | **client-side fetch** of a single `banner` key | must not wait for a build |
+| Layer | What it does |
+|---|---|
+| **Runtime read** (`src/lib/siteContent.ts`) | plain `fetch` to PostgREST (`Accept-Profile: lux`, anon key) — no Supabase SDK in the public bundle. One cached fetch per page load. A save is visible on the next page load. |
+| **Build snapshot** (`scripts/pull-content.mjs` → `public/content.json`, gitignored) | runs first in `pnpm build`; if the database is unreachable at runtime the site falls back to what the last build saw. |
+| **Bundled copy** (`src/content/*.ts`) | the final fallback and the type source; the site is unchanged when the tables are empty. |
+| **Publish** (`lux.publish_site()`) | stamps `lux.settings.site_publish` (`{at, by}`) + an audit row. The dashboard shows "Last published …". A rebuild hook (GitHub Actions → `wrangler pages deploy`) can hang off this later — the pages project is direct-upload, so there is no deploy hook today. |
 
-**Publish = rebuild.** A `publish` action (dashboard button → `lux.publish_site()`
-RPC → Cloudflare Pages deploy hook, or a broker route that calls the Pages API
-with `CLOUDFLARE_API_KEY`) runs `pnpm build` in GitHub Actions and deploys `dist`
-to `lustique-rebuild`. The content tables are read by a **build-time script**
-(`scripts/pull-content.mjs`) which fetches the published rows and writes
-`src/content/generated/*.json`; the `*.ts` files stay as the fallback and the
-type source. This keeps the site static, keeps crawlers happy, and gives
-Zandeline a "Publish" button with a visible "live in ~1 min" state.
+**Keys the dashboard exposes (and the site reads):** `home.hero`
+(`{eyebrow,title,intro}`), `banner` (`{text,tone,href}`), `testimonials`
+(array). Prices, policies, FAQ and the rest of `src/content/*.ts` stay
+code-defined — they are the estimator's source of truth and must not drift from
+`src/lib/pricing.ts`.
 
 ## Scope
 
@@ -53,64 +55,102 @@ mobile-first editing UI on the Website screen.
 `src/content/pricing.ts` numbers from the dashboard (prices stay code-defined in
 P6; a catalogue of extras is `lux.products`), scheduling/future-dated content.
 
-## Data
+## Data — `0009_website_editing.sql` (applied)
 
-`0009_website_editing.sql` (proposal):
-- `lux.portfolio`: add `width int`, `height int`, `bytes int` (so the page can
-  reserve space — avoids layout shift), and `storage_path text` (the object key,
-  so deleting a row can delete the file).
-- `lux.products`: nothing needed (existing columns cover it).
-- `lux.content`: nothing needed; `updated_at` is the published marker.
-- `lux.audit_log` entries: `content.updated`, `product.created/updated`,
-  `portfolio.added/removed`, `site.published`.
+- `lux.portfolio`: `width int`, `height int`, `bytes int` (reserve space — no
+  layout shift), `storage_path text` (the object key, so a delete can remove the
+  file), `updated_at timestamptz`.
+- `lux.products`, `lux.content`: unchanged (existing columns cover it).
+- `lux.settings`: `site_publish` = `{at, by}` stamped by `publish_site()`.
+- `lux.audit_log` entries: `content.updated`, `content.reset`,
+  `product.created`, `product.updated`, `product.retired`, `portfolio.added`,
+  `portfolio.updated`, `portfolio.removed`, `site.published`.
 
 ## API / guards
 
-- Editing is **direct table writes under admin RLS** (already granted) — no new
-  RPCs needed except:
-  - `lux.publish_site()` — admin only, returns a `publish_id`, inserts an audit
-    row, and calls the deploy hook (or the broker does).
-  - `lux.delete_portfolio(p_id uuid)` — admin only, soft-deletes (`active=false`)
-    and returns the `storage_path` so the client can remove the object.
-- Uploads: browser → `lux-media` under `portfolio/<uuid>.webp` and
-  `artists/<id>.webp`. Client-side downscale (canvas) to max 1600 px on the long
-  edge, WebP, ≤ 400 KB target. Alt text required (form validation).
-- `anon` keeps read access to `content`/`products`/`portfolio` so the client-side
-  fallback and the build script work without a service key.
+The repo convention (see `src/lib/data/rpc.ts`) is that the dashboard never
+writes tables directly, so every mutation is an audited, admin-checked RPC:
+
+| Function | What |
+|---|---|
+| `lux.save_content(p_key text, p_payload jsonb)` | upsert an override; key must match `^[a-z][a-z0-9_.]*$` |
+| `lux.reset_content(p_key text)` | drop the override (site falls back to bundled copy) |
+| `lux.save_product(p jsonb)` | insert or update by `id`; returns the uuid |
+| `lux.delete_product(p_id uuid)` | soft delete (`active=false`) |
+| `lux.save_portfolio(p jsonb)` | insert or update; **requires `alt` and `image_url`** |
+| `lux.delete_portfolio(p_id uuid)` | soft delete; returns `storage_path` for the caller to remove the file |
+| `lux.publish_site()` | stamps `site_publish` + audit row; returns `{ok, published_at}` |
+
+- Uploads: browser → `lux-media` under `portfolio/<uuid>.webp`. Downscaled to
+  1600 px on the long edge and re-encoded as WebP (`src/lib/image.ts`, quality
+  steps down to 0.5 if over ~450 KB). Alt text is validated in the form **and**
+  in the RPC.
+- `anon` keeps read access to `content`/`products`/`portfolio` (the runtime read).
 
 ## UI (Website screen → three tabs)
 
-1. **Content** — a form per key (text, textarea, list-of-strings, FAQ pairs),
-   "Save draft", "Publish" (with last-published time and pending-change count).
-2. **Products** — table (name, price, active, order), add/edit dialog, drag
-   order, active toggle.
-3. **Portfolio** — grid with thumbnails, upload drop-zone (multiple files),
-   per-photo title/alt/category/artist, active toggle, delete (confirm).
-   Reuses `BlurUpImage` for previews; the whole tab must work one-handed at
-   393 px (iPhone 15) — uploads come from the camera roll.
+- **Content** — Home hero (`eyebrow`, `headline`, `sub-line`), Announcement
+  banner (`text`, `tone`, optional `href`), Verified reviews (list editor with
+  author, context, quote, stars). Save / "use bundled copy" per section.
+- **Products** — list with live/hidden, add/edit form (name, description, price
+  in rand, category, order, shown on the site), Retire / Bring back.
+- **Portfolio** — "Choose photos" (multiple) → a queue where each photo needs
+  alt text and optionally gets title/category/artist → downscale → upload →
+  save. Existing photos: grid with Hide/Show and two-step Remove.
+- Publish button + "Last published …" at the top. Artists see a plain message
+  instead of the editor.
 
-## Acceptance checks
+## Acceptance checks — run 2026-12-29
 
-1. Upload 3 photos on the phone → they appear in `lux.portfolio`, files exist in
-   `lux-media`, `/portfolio` shows them **after Publish** (≤ 2 min).
-2. Edit `home.headline` → Publish → the prerendered `dist/index.html` contains the
-   new sentence (view-source check) and the page renders it without JS.
-3. Add a product at R450 → `/pricing` lists it; deactivate → gone after Publish.
-4. A non-admin (artist, bride) gets a 403/RLS error from any write attempt, and
-   the Website screen hides the edit controls for them.
-5. `audit_log` has one row per change, with `actor_id` = the admin.
-6. Turn JS off: core copy is still in the HTML (the fallback read is not the
-   source of truth for SEO copy).
+1. ✅ `save_content` / `save_product` / `save_portfolio` / `publish_site` called
+   as an authenticated admin (rolled-back SQL) → rows written, audit rows
+   present, `publish_site` returned `{ok:true, published_at}`.
+2. ✅ Same call with a non-admin JWT → `ERROR: admin only`.
+3. ✅ Anon REST reads of `content`, `products`, `portfolio` with
+   `Accept-Profile: lux` → 200 all three.
+4. ✅ Seeded `banner` → showed under the header on `/` and `/pricing`
+   (`site-banner--attention`); `home.hero` override replaced eyebrow, headline
+   and sub-line; `testimonials` → the home slider rendered it.
+5. ✅ Seeded product at R450 → `/pricing` showed "Extras & add-ons" with the row
+   and `R450`.
+6. ✅ Seeded photo → `/portfolio` rendered it in the gallery grid with
+   width/height and the artist chips; the empty state disappeared.
+7. ✅ Rows deleted → `/` reverted to bundled copy, monogram hero, no banner,
+   reviews section hidden.
+8. ⏳ Still to check on the phone (needs a signed-in admin): upload 3 camera-roll
+   photos through the Website screen and confirm the WebP files land in
+   `lux-media/portfolio/`.
 
 ## Risks / decisions
 
-- **Publish latency** (~1–2 min) must be visible in the UI; urgent changes go
-  through the client-fetched `banner` key.
+- **No rebuild needed** — a save is visible on the next page load; the only
+  reason to rebuild is to refresh `public/content.json` (the offline fallback).
 - **Image weight** — a 4 MB phone photo would tank LCP; the client-side downscale
   is not optional.
 - **Two sources of truth** — `src/content/*.ts` (code) vs `lux.content` (DB).
-  The build script must fail loudly if a DB payload does not match the TS type.
-- **Rollback** — until revisions exist, reverting means editing back; the audit
-  row keeps the previous payload (`before`), which is enough to restore by hand.
-- **Who may edit**: admin only (RLS already enforces it). Artists stay read-only.
+  Only the three keys above are read from the database; everything else stays
+  bundled. If a new key is added, add it to `siteContent.ts` and the tab that
+  edits it.
+- **Rollback** — no revision history; the audit row keeps `before`, enough to
+  restore by hand. "Use bundled copy" resets an override instantly.
+- **Who may edit**: admin only (RPCs raise `admin only`; RLS backs it up).
+  Artists see a plain message.
+
+## What shipped (2026-12-29)
+
+| File | Change |
+|---|---|
+| `supabase/migrations/0009_website_editing.sql` | portfolio columns + 7 RPCs + grants (applied) |
+| `scripts/pull-content.mjs` | build-time snapshot → `public/content.json` (gitignored); first step of `pnpm build` |
+| `src/lib/siteContent.ts` | runtime read + parsers (`heroCopy`, `siteBanner`, `siteTestimonials`) + `useSiteData()` |
+| `src/lib/data/website.ts` | dashboard RPC wrappers and row types |
+| `src/lib/image.ts` | canvas downscale → WebP, `portfolioObjectKey()` |
+| `src/components/dashboard/website/{ContentTab,ProductsTab,PortfolioTab}.tsx` | the three editing tabs |
+| `src/pages/dashboard/ContentPage.tsx` | tabs, loading, Publish |
+| `src/components/shell/SiteBanner.tsx` + `SiteLayout.tsx` | the announcement banner |
+| `src/pages/Index.tsx`, `Portfolio.tsx`, `Pricing.tsx` | hero copy/photo, reviews, gallery, extras |
+| `src/styles/components.css` | site banner + Website screen styles |
+
+Verified: `pnpm typecheck`, `pnpm lint` (0 errors, no new warnings),
+`pnpm test` (55 passed), `pnpm build` (20 pages prerendered, snapshot written).
 

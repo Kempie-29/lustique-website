@@ -8,6 +8,7 @@ import { Monogram } from "@/components/shell/Monogram";
 import { BlurUpImage } from "@/components/shell/BlurUpImage";
 import { gallery } from "@/content/gallery";
 import { artists } from "@/content/artists";
+import { useSiteData } from "@/lib/siteContent";
 
 /**
  * Portfolio. The gallery array is empty until real photography is supplied, so
@@ -20,10 +21,15 @@ import { artists } from "@/content/artists";
  */
 export default function Portfolio() {
   const [artistFilter, setArtistFilter] = useState<string>("All");
+  const { portfolio } = useSiteData();
+
+  // Photographs added on the Website screen come from the database; the
+  // bundled `gallery` array stays as the offline fallback (it is empty by design).
+  const items = portfolio.length > 0 ? portfolio : gallery;
 
   const shown = useMemo(
-    () => gallery.filter((item) => artistFilter === "All" || item.artist === artistFilter),
-    [artistFilter],
+    () => items.filter((item) => artistFilter === "All" || item.artist === artistFilter),
+    [artistFilter, items],
   );
 
   const activeName =
@@ -51,7 +57,7 @@ export default function Portfolio() {
 
       <section className="section">
         <div className="wrap">
-          {gallery.length > 0 ? (
+          {items.length > 0 ? (
             <>
               <div className="filter-row" role="group" aria-label="Filter the portfolio by artist">
                 <button
@@ -79,7 +85,13 @@ export default function Portfolio() {
                 <div className="gallery-grid">
                   {shown.map((item) => (
                     <figure className="gallery-item" key={item.id}>
-                      <BlurUpImage src={item.imageUrl} alt={item.alt} variant="curtain" />
+                      <BlurUpImage
+                        src={item.imageUrl}
+                        alt={item.alt}
+                        variant="curtain"
+                        width={item.width}
+                        height={item.height}
+                      />
                     </figure>
                   ))}
                 </div>
@@ -121,7 +133,7 @@ export default function Portfolio() {
             </Reveal>
           )}
 
-          {gallery.length === 0 ? (
+          {items.length === 0 ? (
             <div className="gallery-grid" style={{ marginTop: "var(--space-lg)", opacity: 0.85 }}>
               {Array.from({ length: 4 }).map((_, i) => (
                 <div className="gallery-item" key={i} aria-hidden="true">

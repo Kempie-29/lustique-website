@@ -15,6 +15,7 @@ import { guides } from "@/content/guides";
 import { activePromotion } from "@/content/promotions";
 import { testimonials } from "@/content/testimonials";
 import { site } from "@/content/site";
+import { heroCopy, siteTestimonials, useSiteData } from "@/lib/siteContent";
 import { formatZar, numberWord } from "@/lib/format";
 
 const TRUST = [
@@ -49,7 +50,13 @@ const PRICE_TILES = [
 ];
 
 export default function Index() {
-  const hasHeroPhoto = gallery.length > 0;
+  const { content, portfolio } = useSiteData();
+  // Photographs and reviews added on the Website screen come from the database;
+  // the bundled arrays stay as the offline fallback.
+  const photos = portfolio.length > 0 ? portfolio : gallery;
+  const hero = heroCopy(content);
+  const reviews = siteTestimonials(content);
+  const hasHeroPhoto = photos.length > 0;
 
   return (
     <>
@@ -65,8 +72,8 @@ export default function Index() {
         <div className="hero__media">
           {hasHeroPhoto ? (
             <BlurUpImage
-              src={gallery[0].imageUrl}
-              alt={gallery[0].alt}
+              src={photos[0].imageUrl}
+              alt={photos[0].alt}
               loading="eager"
               fetchPriority="high"
               variant="curtain"
@@ -79,9 +86,11 @@ export default function Index() {
         <div className="hero__scrim" aria-hidden="true" />
         <div className="wrap hero__content">
           <Reveal variant="fade">
-            <p className="eyebrow">Bridal hair &amp; makeup artistry · Pretoria</p>
+            <p className="eyebrow">
+              {hero?.eyebrow || "Bridal hair & makeup artistry · Pretoria"}
+            </p>
           </Reveal>
-          <RevealText as="h1" text="Feel most like yourself." delay={140} />
+          <RevealText as="h1" text={hero?.title || "Feel most like yourself."} delay={140} />
           <Reveal variant="fade" delay={360}>
             <div className="hero__stars">
               <StarRow label="rated by our brides" />
@@ -89,9 +98,8 @@ export default function Index() {
           </Reveal>
           <Reveal variant="fade" delay={480}>
             <p className="hero__sub">
-              Quiet, personal artistry for brides across Pretoria and beyond —
-              unhurried mornings, honest pricing, and a look that still feels like
-              you.
+              {hero?.intro ||
+                "Quiet, personal artistry for brides across Pretoria and beyond — unhurried mornings, honest pricing, and a look that still feels like you."}
             </p>
           </Reveal>
           <Reveal variant="fade" delay={620}>
@@ -261,7 +269,7 @@ export default function Index() {
       </section>
 
       {/* 7 · Testimonials (hidden while empty) */}
-      <Testimonials items={testimonials} />
+      <Testimonials items={reviews.length > 0 ? reviews : testimonials} />
 
       {/* 8 · Guides teaser */}
       <section className="section section--tight">

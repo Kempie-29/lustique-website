@@ -6,6 +6,7 @@ import { Footer } from "@/components/shell/Footer";
 import { GrainOverlay } from "@/components/shell/GrainOverlay";
 import { Header } from "@/components/shell/Header";
 import { SkipLink } from "@/components/shell/SkipLink";
+import { SiteBanner } from "@/components/shell/SiteBanner";
 import { TopBar } from "@/components/shell/TopBar";
 import { WhatsAppFloat } from "@/components/shell/WhatsAppFloat";
 
@@ -25,6 +26,7 @@ export function SiteLayout() {
       <SkipLink />
       <TopBar />
       <Header />
+      <SiteBanner />
       <main id="main">
         <Outlet />
       </main>

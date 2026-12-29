@@ -34,3 +34,6 @@ supabase/.temp/
 
 # wrangler local state
 .wrangler/
+
+# build-time content snapshot (scripts/pull-content.mjs)
+public/content.json

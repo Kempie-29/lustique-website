@@ -5,7 +5,7 @@ This file is the index; each phase has its own spec:
 
 | Phase | Spec | One line |
 |---|---|---|
-| P6 | [`p6-content-editing.md`](./p6-content-editing.md) | make the Website screen writable: content, products, portfolio + photos |
+| P6 | [`p6-content-editing.md`](./p6-content-editing.md) | **shipped 2026-12-29** — Website screen writable: content, products, portfolio + photos |
 | P7 | [`p7-money.md`](./p7-money.md) | quotes → invoices → Yoco payments → receipts, all human-gated |
 | P8 | [`p8-growth.md`](./p8-growth.md) | research lane (SearXNG / Browserless / Ollama via the broker), reflection → action, content cadence |
 | P9 | [`p9-go-live.md`](./p9-go-live.md) | DNS cut-over to Cloudflare Pages, hardening, rotation, PWA/push |

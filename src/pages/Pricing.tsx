@@ -7,9 +7,12 @@ import { pricingTables } from "@/content/pricingTables";
 import { activePromotion } from "@/content/promotions";
 import { PRICES } from "@/content/pricing";
 import { site } from "@/content/site";
+import { useSiteData } from "@/lib/siteContent";
 import { formatZar } from "@/lib/format";
 
 export default function Pricing() {
+  const { products } = useSiteData();
+
   return (
     <>
       <Seo
@@ -90,6 +93,41 @@ export default function Pricing() {
             {formatZar(PRICES.travel.perKm)} per km round trip beyond · prices scale
             with hair length.
           </p>
+
+          {products.length > 0 ? (
+            <Reveal variant="fade">
+              <div className="panel" style={{ marginTop: "var(--space-xl)" }}>
+                <h2 className="menu-title" style={{ fontSize: "var(--step-2)" }}>
+                  Extras &amp; add-ons
+                </h2>
+                <div className="table-scroll">
+                  <table className="price-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Extra</th>
+                        <th scope="col" style={{ textAlign: "right" }}>
+                          Price
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {products.map((product) => (
+                        <tr key={product.id}>
+                          <td>
+                            {product.name}
+                            {product.description ? (
+                              <span className="row-note">{product.description}</span>
+                            ) : null}
+                          </td>
+                          <td>{formatZar(Math.round(product.price_cents / 100))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </Reveal>
+          ) : null}
 
           <p className="credibility" style={{ marginTop: "var(--space-md)" }}>
             <span>Since {site.foundedYear}</span>
