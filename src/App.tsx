@@ -37,6 +37,7 @@ const RequestsPage = lazy(() => import("@/pages/dashboard/RequestsPage"));
 const MessagesPage = lazy(() => import("@/pages/dashboard/MessagesPage"));
 const AvailabilityPage = lazy(() => import("@/pages/dashboard/AvailabilityPage"));
 const BookingsPage = lazy(() => import("@/pages/dashboard/BookingsPage"));
+const MoneyPage = lazy(() => import("@/pages/dashboard/MoneyPage"));
 const AriaPage = lazy(() => import("@/pages/dashboard/AriaPage"));
 const ReportsPage = lazy(() => import("@/pages/dashboard/ReportsPage"));
 const ContentPage = lazy(() => import("@/pages/dashboard/ContentPage"));
@@ -107,6 +108,7 @@ const App = () => (
             <Route index element={<DashboardHome />} />
             <Route path="requests" element={<RequestsPage />} />
             <Route path="bookings" element={<BookingsPage />} />
+            <Route path="money" element={<MoneyPage />} />
             <Route path="aria" element={<AriaPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="content" element={<ContentPage />} />

@@ -10,6 +10,7 @@ interface RailLink {
 
 const SHARED_LINKS: RailLink[] = [
   { to: "/dashboard/bookings", label: "Bookings & quotes" },
+  { to: "/dashboard/money", label: "Money" },
   { to: "/dashboard/requests", label: "Requests" },
   { to: "/dashboard/messages", label: "Messages" },
   { to: "/dashboard/availability", label: "Calendar" },

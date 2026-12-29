@@ -1792,6 +1792,19 @@ html.js .ph--curtain.img-error img { opacity: 1; filter: none; transform: scale(
 .status-pill--declined,
 .status-pill--cancelled { background: rgba(158, 95, 88, 0.16); color: var(--rose-ink); }
 
+/* Invoice states (P7) */
+.status-pill--draft { background: var(--ivory-deep); color: var(--ink-soft); }
+.status-pill--sent { background: var(--champagne-soft); color: var(--mocha); }
+.status-pill--paid { background: rgba(79, 122, 91, 0.16); color: var(--green-deep); }
+.status-pill--void { background: rgba(158, 95, 88, 0.16); color: var(--rose-ink); }
+
+/* Invoice line-item editor (P7) */
+.inv-lines { margin-bottom: 1rem; }
+.inv-line { display: grid; gap: 0.4rem; grid-template-columns: 1fr; margin-bottom: 0.5rem; }
+@media (min-width: 720px) {
+  .inv-line { grid-template-columns: minmax(0, 1fr) 72px 120px auto; align-items: center; }
+}
+
 /* ————— Chat ————— */
 .chat { display: flex; flex-direction: column; gap: 0.8rem; }
 .chat__scroll { display: flex; flex-direction: column; gap: 0.7rem; max-height: 52vh; overflow-y: auto; padding-right: 0.3rem; }

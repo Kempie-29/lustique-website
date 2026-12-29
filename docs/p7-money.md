@@ -1,6 +1,8 @@
 # P7 — Money (invoices, payments, deposits)
 
-**Status:** spec only (not started). Written 2026-12-29.
+**Status:** **core shipped 2026-12-29** — migration `0010_money.sql`, Money
+screen, portal invoices. **Open:** the outbox drain (needs a valid provider key)
+and Yoco (checkout + webhook). See "What shipped" at the bottom.
 **Goal:** a request becomes a quote, a quote becomes an invoice, an invoice gets
 paid — with a human approving every message that leaves the building.
 
@@ -132,4 +134,74 @@ on failure leave `error` and let the retry window re-claim. Cancellation inside
   dashboard "print" path first so P7 is not blocked on phase 4.
 - **Refunds** — an admin action that writes a negative `payments` row
   (`status='refunded'`); Yoco refund API can follow later.
+
+## What shipped (2026-12-29)
+
+**Database — `0010_money.sql` (applied)**
+- `lux.invoices`: `created_by`, `vat_rate`, `deposit_cents`, `kind` (`final` |
+  `deposit`). A draft has **no number**; the number is assigned at issue.
+- `lux.payments.raw` (for a future webhook payload); `lux.outbox.attempts`.
+- **Numbering replaced**: `lux.next_invoice_number()` now uses an
+  advisory-locked monthly counter in `lux.settings` (`invoice_counter:YYMM`) so a
+  rolled-back transaction leaves no gap; the 0003 sequence is dropped and the
+  function is revoked from public.
+- `lux.invoice_send` policy raised to **level 4** (a human sends, like quotes).
+- RPCs: `create_invoice`, `issue_invoice`, `queue_invoice_email`,
+  `record_payment`, `mark_invoice_paid`, `save_bank_details`, `fail_outbox`;
+  `claim_outbox` rewritten to increment `attempts` and give up after 5.
+- RLS: a bride reads her own `invoices` and `payments`
+  (`invoices_owner_read`, `payments_owner_read`).
+- Audit actions: `invoice.created`, `invoice.issued`, `invoice.queued`,
+  `payment.recorded`, `invoice.paid`, `settings.bank_details`.
+
+**App**
+- `src/lib/data/invoices.ts` — row types + RPC wrappers.
+- `src/pages/dashboard/MoneyPage.tsx` (+ route `/dashboard/money`, rail link):
+  invoice list, "New invoice" (pick a request, line items, due date, kind),
+  open card with line items, bank snapshot, **Issue**, **Send…** (composer →
+  two-step confirm → outbox → 60 s Undo), **Record payment** (amount/method/
+  reference), **Mark paid in full**, **Print / PDF**, and the **Bank details**
+  panel (frozen onto an invoice at issue).
+- `BookingsPage` — "Invoice this" links to `/dashboard/money?request=<id>` and
+  prefills the first line from the request's estimate.
+- `Portal` — the bride sees issued invoices, what is outstanding, and the EFT
+  details + reference to pay.
+- CSS: invoice status pills, line-item grid.
+
+**Acceptance — run 2026-12-29**
+1. ✅ Draft has no number; **Issue** assigned `LQ-INV-2612-0001`; issuing twice
+   raised `invoice LQ-INV-2612-0001 is already issued`; total 419 000 from two
+   lines; kind `deposit`.
+2. ✅ `queue_invoice_email` → outbox row with `approved_by`, linked to the
+   invoice; called with the service role it raised `invoices are sent by a
+   human`; `cancel_outbox` (Undo) unchanged.
+3. ⏳ Yoco checkout/webhook — **not built** (see blockers).
+4. ✅ Partial payment (R1 000 of R4 190) left the invoice `sent` with
+   `balance_cents 319000`; `mark_invoice_paid` then recorded the R3 190 balance
+   and set `paid`/`paid_at`.
+5. ✅ `send_quote` / `queue_invoice_email` refuse a service-role call; Aria's
+   `propose('invoice_build')` (0008) is unchanged.
+6. ✅ After `bank_details` was changed from FNB to Nedbank, the issued invoice's
+   `bank_snapshot` still said FNB.
+7. ✅ All new RPC signatures resolve through PostgREST with the documented
+   parameter names (admin-only ones refuse the service key with their message).
+
+**Still open (blockers, not code)**
+- **Outbox drain.** `lux.outbox` still has no worker sending from it. The
+  `RESEND_API_KEY` in `.env.local` returns `API key is invalid` from Resend, and
+  the account's Brevo key lives in the Cloudflare secret store (`BREVO_API_KEY`,
+  bound to workers of the old stack) — so which provider and which domain to
+  send from is an owner decision. Once a working key exists: add `POST
+  /email/send` to `lux-broker` (plus the `email` scope and `n8n-lux`), then one
+  n8n schedule every 5 minutes: `claim_outbox` → send → `mark_outbox_sent` /
+  `fail_outbox` (all three RPCs exist now and are reachable through the broker
+  once `claim_outbox`/`mark_outbox_sent`/`fail_outbox` are added to its
+  `RPC_ALLOW` set).
+- **Yoco.** Checkout creation + signature-verified webhook on `lux-broker`
+  (`YOCO_TEST_*` / `YOCO_LIVE_*` as Worker secrets), calling `record_payment`
+  with the service key. Payments recorded by hand (EFT/cash) work today.
+- **PDF.** The dashboard uses the browser's Print / PDF; a served PDF needs
+  Browserless through the broker tunnel (P8).
+- No `void` action yet (the enum has it; no RPC or button).
+
 

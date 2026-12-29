@@ -136,6 +136,9 @@ export default function BookingsPage() {
                       Mark in review
                     </Button>
                   ) : null}
+                  <Button variant="outline" size="sm" to={`/dashboard/money?request=${r.id}`}>
+                    Invoice this
+                  </Button>
                 </div>
               ) : null}
 

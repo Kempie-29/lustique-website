@@ -8,18 +8,30 @@ import { useAuth } from "@/lib/auth/auth";
 import { useBookings } from "@/hooks/useBookings";
 import { fetchThreads, type Thread } from "@/lib/data/messages";
 import { STATUS_FLOW, statusLabel } from "@/lib/data/bookings";
-import { formatZar } from "@/lib/format";
+import { fetchInvoices, fetchPayments, paidFor, type InvoiceRow, type PaymentRow } from "@/lib/data/invoices";
+import { formatDate, formatZar } from "@/lib/format";
 
 export default function Portal() {
   const { user, role, profile, isAdmin, isArtist } = useAuth();
   const { requests, loading, error } = useBookings();
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
 
   useEffect(() => {
     if (!user) return;
     fetchThreads()
       .then(setThreads)
       .catch(() => setThreads([]));
+    Promise.all([fetchInvoices(), fetchPayments()])
+      .then(([inv, pay]) => {
+        setInvoices(inv);
+        setPayments(pay);
+      })
+      .catch(() => {
+        setInvoices([]);
+        setPayments([]);
+      });
   }, [user]);
 
   // Studio accounts belong in the dashboard.
@@ -119,6 +131,46 @@ export default function Portal() {
               Questions about a payment or your contract? Message your artist below, or email{" "}
               <a href="mailto:hello@lustiqueco.co.za">hello@lustiqueco.co.za</a>.
             </p>
+          </div>
+
+          <div className="portal__panel">
+            <h2>Invoices</h2>
+            {invoices.filter((invoice) => invoice.status !== "draft").length === 0 ? (
+              <p className="muted">No invoices yet. When one is ready for you it will appear here.</p>
+            ) : (
+              <ul className="booking-list">
+                {invoices
+                  .filter((invoice) => invoice.status !== "draft")
+                  .map((invoice) => {
+                    const paid = paidFor(payments, invoice.id);
+                    const balance = Math.max(invoice.total_cents - paid, 0);
+                    return (
+                      <li key={invoice.id} className="booking-card">
+                        <strong>{invoice.number}</strong>
+                        <span className="booking-card__ref">
+                          {formatZar(Math.round(invoice.total_cents / 100))}
+                          {invoice.due_date ? ` · due ${formatDate(invoice.due_date)}` : ""}
+                        </span>
+                        <p className="booking-card__meta">
+                          {invoice.status === "paid"
+                            ? "Paid — thank you."
+                            : paid > 0
+                              ? `${formatZar(Math.round(paid / 100))} received · ${formatZar(Math.round(balance / 100))} outstanding`
+                              : `${formatZar(Math.round(balance / 100))} outstanding`}
+                        </p>
+                        {invoice.status !== "paid" && invoice.bank_snapshot?.account ? (
+                          <p className="booking-card__ref">
+                            EFT: {invoice.bank_snapshot.bank} · {invoice.bank_snapshot.name} ·{" "}
+                            {invoice.bank_snapshot.account}
+                            {invoice.bank_snapshot.branch ? ` · ${invoice.bank_snapshot.branch}` : ""} · reference{" "}
+                            {invoice.number}
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
           </div>
 
           <div className="portal__panel">
