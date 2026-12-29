@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Seo } from "@/components/Seo";
 import { Button } from "@/components/primitives/Button";
-import { ReflectionPanel, ResearchPanel } from "@/components/dashboard/GrowthPanels";
+import { ReflectionPanel, ResearchPanel, SuggestionsPanel } from "@/components/dashboard/GrowthPanels";
 import { useAuth } from "@/lib/auth/auth";
 import { lux } from "@/lib/supabase";
 import { fetchSnapshot, type Snapshot } from "@/lib/data/rpc";
@@ -182,6 +182,7 @@ export default function AriaPage() {
         )}
       </section>
 
+      {isAdmin ? <SuggestionsPanel /> : null}
       {isAdmin ? <ReflectionPanel /> : null}
       {isAdmin ? <ResearchPanel /> : null}
 

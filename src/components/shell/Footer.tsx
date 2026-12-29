@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { Logo } from "@/components/shell/Logo";
 import { NAV_ITEMS } from "@/components/shell/Header";
 import { directionsLink, site, whatsappLink } from "@/content/site";
+import { track } from "@/lib/consent";
 
 function manageCookies() {
   window.dispatchEvent(new Event("lustique:manage-cookies"));
@@ -43,10 +44,20 @@ export function Footer() {
                 <a href={`mailto:${site.email}`}>{site.email}</a>
               </li>
               <li>
-                <a href={`tel:${site.phone.replace(/\s/g, "")}`}>{site.phoneDisplay}</a>
+                <a
+                  href={`tel:${site.phone.replace(/\s/g, "")}`}
+                  onClick={() => track("phone_tap", { placement: "footer" })}
+                >
+                  {site.phoneDisplay}
+                </a>
               </li>
               <li>
-                <a href={whatsappLink()} target="_blank" rel="noopener">
+                <a
+                  href={whatsappLink()}
+                  target="_blank"
+                  rel="noopener"
+                  onClick={() => track("whatsapp_tap", { placement: "footer" })}
+                >
                   WhatsApp us
                 </a>
               </li>

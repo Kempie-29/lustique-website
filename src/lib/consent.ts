@@ -39,6 +39,18 @@ function getGaId(): string | undefined {
 }
 
 /**
+ * Send a GA4 event. Safe to call anywhere: it does nothing until `initAnalytics`
+ * has loaded gtag — i.e. nothing is sent before consent is accepted, or when no
+ * GA ID is configured.
+ */
+export function track(event: string, params?: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as { gtag?: (...args: unknown[]) => void };
+  if (typeof w.gtag !== "function") return;
+  w.gtag("event", event, params ?? {});
+}
+
+/**
  * Load GA4 — only once, and only after consent has been accepted. The GA ID
  * comes from `VITE_GA_ID`; without it (or with the placeholder) nothing loads.
  */

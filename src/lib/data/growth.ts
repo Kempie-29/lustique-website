@@ -37,6 +37,35 @@ export interface SourceRow {
   fetched_at: string;
 }
 
+export interface SuggestionRow {
+  id: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  status: string;
+  created_at: string;
+}
+
+/** Suggestions the agent wrote (`lux.propose`, `decide_reflection`) and nobody has decided yet. */
+export async function fetchSuggestions(limit = 10): Promise<SuggestionRow[]> {
+  const { data, error } = await lux()
+    .from("agent_suggestions")
+    .select("id,kind,title,body,status,created_at")
+    .eq("status", "open")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data as SuggestionRow[]) ?? [];
+}
+
+export async function decideSuggestion(
+  id: string,
+  decision: "approved" | "dismissed",
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await lux().rpc("decide_suggestion", { p_id: id, p_decision: decision });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
 export async function fetchReflections(limit = 3): Promise<ReflectionRow[]> {
   const { data, error } = await lux()
     .from("agent_reflections")

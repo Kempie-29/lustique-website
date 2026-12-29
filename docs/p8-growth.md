@@ -240,10 +240,36 @@ backoff, 3 strikes → failed). All broker calls use the `lux-broker` credential
   `draft_quote` proposal records a suggestion (no stuck job) until a worker for
   those kinds exists.
 
-**Still not done — Part 4 only**: journal/guides cadence, venue pages, GA4 event
-wiring, the internal-linking test. Also: the `VPS-Browserless` / `SearXNG-on-VPS`
-n8n credentials are now redundant for the research worker (it goes through the
-broker), and the P7 invoice PDF can now use the broker's `/render/pdf`.
+**Still not done — Part 4 only**: journal/guides cadence, venue pages. Also: the
+`VPS-Browserless` / `SearXNG-on-VPS` n8n credentials are now redundant for the
+research worker (it goes through the broker), and the P7 invoice PDF can now use
+the broker's `/render/pdf`.
+
+## Part 4 — measured (2026-12-29)
+
+**GA4 events** — `track(event, params)` in `src/lib/consent.ts` is a no-op until
+`initAnalytics()` has loaded gtag (consent accepted **and** `VITE_GA_ID` set), so
+nothing is ever sent before the banner is answered.
+
+| Event | Where | Params |
+| --- | --- | --- |
+| `quote_started` | `/quote` mounts (`useEffect`) | — |
+| `quote_submitted` | after `submit_enquiry` succeeds | `value` (total), `heads` |
+| `whatsapp_tap` | floating button, footer, contact | `placement` |
+| `phone_tap` | `tel:` links in footer and contact | `placement` |
+
+**Internal-linking test** — `src/lib/internalLinks.test.ts`
+
+- Parses the routes out of `src/App.tsx` (absolute paths, plus the `/dashboard`
+  children), then scans every `.ts`/`.tsx` in `src` for literal internal links
+  (`to="/…"`, `href="/…"`, `navigate("/…")`) and fails if any does not resolve.
+  Template-string links are not parsed (`:slug` routes are exercised by a direct
+  regex check instead).
+- Also asserts guide/journal slugs are URL-safe and unique, that their index
+  pages link to `/guides/` and `/journal/`, and that the `:slug` routes exist.
+- Today: 30 routes, 20 literal targets, 0 dead. Sanity-checked that `/nope` would
+  be flagged and that `/guides/foo-bar` matches `/guides/:slug`.
+
 
 
 

@@ -3,12 +3,15 @@ import { Button } from "@/components/primitives/Button";
 import {
   createTask,
   decideReflection,
+  decideSuggestion,
   fetchBriefs,
   fetchReflections,
+  fetchSuggestions,
   savePreference,
   type BriefRow,
   type ReflectionRow,
   type SourceRow,
+  type SuggestionRow,
 } from "@/lib/data/growth";
 import { formatDate } from "@/lib/format";
 
@@ -146,6 +149,91 @@ export function ReflectionPanel() {
             </ul>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Open suggestions the agent wrote — a proposal from the chat, or a reflection
+ * proposal whose kind has no worker yet. Approving or dismissing only records the
+ * decision; a job, where there is one, was queued when the suggestion was made.
+ */
+export function SuggestionsPanel() {
+  const [rows, setRows] = useState<SuggestionRow[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setRows(await fetchSuggestions(10));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the suggestions.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const decide = async (id: string, decision: "approved" | "dismissed") => {
+    setBusy(id);
+    setError(null);
+    const res = await decideSuggestion(id, decision);
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "That did not work.");
+      return;
+    }
+    await reload();
+  };
+
+  return (
+    <section className="dash__panel">
+      <div className="dash__panel-head">
+        <h2>Suggestions</h2>
+        {rows.length > 0 ? <span className="dash__meta">{rows.length} open</span> : null}
+      </div>
+
+      {error ? <p className="dash__error">{error}</p> : null}
+
+      {rows.length === 0 ? (
+        <p className="muted">
+          Nothing waiting. Aria adds one here when she proposes something in the chat, or when the weekly
+          reflection suggests a kind of work that has no worker yet.
+        </p>
+      ) : (
+        <ul className="booking-list">
+          {rows.map((suggestion) => (
+            <li key={suggestion.id} className="booking-card">
+              <strong>
+                {KIND_LABELS[suggestion.kind] ?? suggestion.kind} · {suggestion.title}
+              </strong>
+              {suggestion.body ? <p className="booking-card__meta">{suggestion.body}</p> : null}
+              <span className="booking-card__ref">
+                {new Date(suggestion.created_at).toLocaleString("en-ZA")}
+              </span>
+              <div className="btn-row" style={{ marginTop: "0.6rem" }}>
+                <Button
+                  size="sm"
+                  disabled={busy !== null}
+                  onClick={() => void decide(suggestion.id, "approved")}
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== null}
+                  onClick={() => void decide(suggestion.id, "dismissed")}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );

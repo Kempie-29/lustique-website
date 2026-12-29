@@ -1,4 +1,5 @@
 import { site, whatsappLink } from "@/content/site";
+import { track } from "@/lib/consent";
 
 /** Official WhatsApp brand glyph (24×24), rendered inline so it needs no icon font. */
 export function WhatsAppGlyph({ size = 26 }: { size?: number }) {
@@ -28,6 +29,7 @@ export function WhatsAppFloat() {
       target="_blank"
       rel="noopener"
       aria-label={`Message ${site.name} on WhatsApp`}
+      onClick={() => track("whatsapp_tap", { placement: "float" })}
     >
       <WhatsAppGlyph />
     </a>

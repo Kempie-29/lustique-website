@@ -6,6 +6,7 @@ import { Button } from "@/components/primitives/Button";
 import { Field } from "@/components/primitives/Field";
 import { Monogram } from "@/components/shell/Monogram";
 import { directionsLink, site, whatsappLink } from "@/content/site";
+import { track } from "@/lib/consent";
 import {
   submitContact,
   validateContact,
@@ -72,11 +73,21 @@ export default function Contact() {
                 </li>
                 <li>
                   <strong>Phone</strong>
-                  <a href={`tel:${site.phone.replace(/\s/g, "")}`}>{site.phoneDisplay}</a>
+                  <a
+                    href={`tel:${site.phone.replace(/\s/g, "")}`}
+                    onClick={() => track("phone_tap", { placement: "contact" })}
+                  >
+                    {site.phoneDisplay}
+                  </a>
                 </li>
                 <li>
                   <strong>WhatsApp</strong>
-                  <a href={whatsappLink()} target="_blank" rel="noopener">
+                  <a
+                    href={whatsappLink()}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() => track("whatsapp_tap", { placement: "contact" })}
+                  >
                     Message us
                   </a>
                 </li>

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHero } from "@/components/shell/PageHero";
 import { Seo } from "@/components/Seo";
@@ -8,6 +8,7 @@ import { Field } from "@/components/primitives/Field";
 import { NumberStepper, ReconcileBlock } from "@/components/quote/Controls";
 import { PartyGroupField } from "@/components/quote/PartyGroupField";
 import { VenueField } from "@/components/quote/VenueField";
+import { track } from "@/lib/consent";
 import {
   HAIR_LENGTHS,
   OCCASIONS,
@@ -81,6 +82,10 @@ export default function Quote() {
   const [errors, setErrors] = useState<EnquiryErrors>({});
   const [status, setStatus] = useState<{ type: "error" | "success"; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    track("quote_started");
+  }, []);
   const statusRef = useRef<HTMLDivElement>(null);
 
   const hereKeyReady = hasHereKey();
@@ -189,6 +194,7 @@ export default function Quote() {
     setSubmitting(false);
 
     if (response.ok) {
+      track("quote_submitted", { value: total, heads: result.heads });
       setStatus({ type: "success", message: response.message });
       navigate("/thank-you");
     } else {

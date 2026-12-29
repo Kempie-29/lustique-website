@@ -106,3 +106,113 @@ is a rollback if the first 24 hours go badly.
 - **Rollback**: the same DNS flip; the rebuild keeps working on its `pages.dev`
   hostname the whole time.
 
+## What shipped (2026-12-29) — Part 2 started
+
+**Error alerts** — `LUX — Error alerts` (`Tqlvxlln77cvQvqm`, active `bc469a95`)
+
+- `Error Trigger → Compose alert → Alert via broker` (POST `/notifications`,
+  `severity: urgent`, so it surfaces on the Aria screen as a red row with the
+  execution link). No new secret: it reuses the `lux-broker` credential.
+- Attached as the **error workflow** on the five live LUX workflows: hourly sweep
+  (`G6wTdsotocIRNiYy`), morning brief (`0aRnb6l5F0TdrRab`), weekly reflection
+  (`feIwq5zxgUexiocS`), Aria (`4uUB6KiSJiFY4t6S`), research worker
+  (`9k002ez86xBNrI5c`). Outbox drain (`v43KM6K7Z3xKmHn1`) gets it when it is
+  published.
+- Verified with a throwaway one-minute schedule that throws (`KaZPAzT7jLgAF7df`,
+  archived right after): an urgent row arrived —
+  `Workflow failed: LUX — Error alert test (delete me) … Execution 192728 stopped
+  at "Throw" …`. Note: error workflows only fire on **production** runs — a
+  manual test run never triggers one.
+
+**Discovered and fixed: the schedules had never run**
+
+- Every LUX execution in n8n was `mode: manual`. The database list showed
+  `active = 1` and the trigger config was byte-identical to a workflow that does
+  fire (`CoS — Remora`, `*/10`, 1 000+ runs) — but the active-workflow manager
+  never had them.
+- The fix is an **unpublish → publish cycle** after any publish done through the
+  automation API: `unpublish_workflow` then `publish_workflow` re-registers the
+  Schedule Trigger. After doing that for the research worker it fired at
+  17:45:00 — its first scheduled run ever (execution `192716`). Same cycle
+  applied to sweep, brief and reflection.
+- **Do this on every future publish of a scheduled workflow**, including the
+  outbox drain when it goes live: draft → `unpublish_workflow` →
+  `publish_workflow`.
+- With the schedules on, expect the sweep (hourly at :05), research worker
+  (quarter-hourly) and brief (07:00) to create their own notifications and jobs
+  for the first time; the reflection runs Mondays.
+
+**0014 — function grant hygiene** (`supabase/migrations/0014_function_grants.sql`)
+
+- `0001`'s `revoke execute on all functions … from public` ran before any
+  function existed, so it did nothing. Every later function kept Postgres'
+  default PUBLIC grant, which meant `anon` could POST any `lux.*` RPC
+  (`create_invoice`, `record_payment`, `claim_jobs`, `publish_site`, …). Each one
+  checks its caller, so nothing was exploitable — but the surface was wrong.
+- 0014 revokes PUBLIC and `anon` on every function in `lux`, grants
+  `authenticated` and `service_role` everything, and grants `anon` exactly one:
+  `submit_enquiry(jsonb)` (the public quote form).
+- Checked after: `anon` → `/rest/v1/content` 200, `submit_enquiry({})` reaches
+  validation (`email is required`), `snapshot` → `42501 permission denied`; admin
+  session → `snapshot` 200.
+
+**Checks that replace `get_advisors`** (the MCP session is not permitted to call
+it) — run these in SQL when touching the schema:
+
+```sql
+-- tables without RLS
+select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname = 'lux' and c.relkind = 'r' and not c.relrowsecurity;
+-- security definer functions without a pinned search_path
+select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'lux' and p.prosecdef
+   and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path%';
+-- what anon can execute (should be submit_enquiry only)
+select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'lux' and has_function_privilege('anon', p.oid, 'execute');
+```
+
+All three were clean after 0014 (no RLS-less tables, no unpinned `search_path`,
+one anon function).
+
+**Housekeeping**
+
+- `vercel.json` deleted (nothing referenced it; the site is on Cloudflare Pages).
+- Restore notes written up in `docs/backup-restore.md`.
+
+**Still open in Part 2**
+
+- `/health` poll with an out-of-band alert. The error workflow covers failures
+  *inside* n8n, but a broker outage can't be reported through the broker itself —
+  needs a second channel (Telegram credential, or email once a key is live).
+- Actual restore drill on a scratch project (runbook is ready).
+- Rotations in the list above; delete the unused n8n credentials.
+
+**Open issue — n8n `n8n-main` (shared instance) hangs trigger-mode runs (2026-12-29 ~18:00 UTC)**
+
+Not caused by the LUX workflows, but it stops the schedules from completing, so it
+is recorded here:
+
+- The schedules **do fire** now (research worker at 17:45 and 18:00, sweep at
+  18:05:00). The 17:45 research run completed — its row is gone because
+  `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` (successes are not persisted; there is
+  not a single trigger-mode `success` row in the DB).
+- From ~17:58 UTC the instance's **trigger-mode** executions stick in `running`
+  for good: 25 rows across ~11 workflows from several tenants (DOS-A0 ×4, AXIS
+  IMAP Poller ×5, CoN Brain, CoS Error Notify, our sweep and research worker…).
+  It started with `AXIS — LZL — IMAP Poller` at 17:58:36 and a ~15-execution
+  burst at 18:00:00.
+- Manual runs are fine throughout (sweep manually re-run at 18:07: **success in
+  0.57 s**), the broker answers from inside the n8n container in 205 ms, CPU is
+  idle (0.16%), the task runner re-registers after a restart — and a
+  `docker restart n8n-main` (18:11 UTC) did **not** clear it: new trigger runs
+  (18:12) stuck as well, `running` went 21 → 25.
+- Ruled out: `workflow_publication_outbox` (51 completed, 1 `partial_success`
+  for another tenant's IMAP workflow), no concurrency settings in `settings`.
+- Suggested next steps for the owner: set `EXECUTIONS_TIMEOUT` (and
+  `N8N_RUNNERS_TASK_TIMEOUT=60`), look at the stuck tenant workflows (IMAP
+  poller, DOS-A0) — they hold whatever slots exist — and check n8n 2.44.5's
+  durable scheduler. Nothing in the LUX workflows needs changing.
+
+
+
