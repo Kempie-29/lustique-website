@@ -279,13 +279,15 @@ is recorded here:
   pointer-leave cancel, fill bar via `requestAnimationFrame`). Replaces the
   two-tap confirm on the quote send (`BookingsPage`) and the invoice send
   (`MoneyPage`); the hint text under each composer now says "press and hold".
-- **PWA shell** — `public/sw.js` (versioned cache `lux-shell-v1`): same-origin
+- **PWA shell** — `public/sw.js` (versioned cache `lux-shell-v2`): same-origin
   GETs only, `/dashboard` and `/portal` never cached, pages network-first (so
   content is never stale; the cache is only the fallback), `/assets/*`
-  cache-first (hashed filenames), `install` precaches `/`, `/offline.html`,
-  `/site.webmanifest`. `public/offline.html` is a small branded offline page.
-  Registered from `src/main.tsx` after `load`, production only, failure
-  ignored. Web push (VAPID) is **not** part of this — still to do.
+  cache-first (hashed filenames), `install` precaches `/`, `/offline` and
+  `/site.webmanifest` individually (`allSettled` — one bad URL cannot break the
+  install). `public/offline.html` is a small branded offline page; Pages rewrites
+  `/offline.html` → `/offline` (308), so the short URL is what gets cached.
+  Registered from `src/main.tsx` after `load`, production only, failure ignored.
+  Web push (VAPID) is **not** part of this — still to do.
 
 **Housekeeping**
 

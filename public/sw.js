@@ -9,14 +9,16 @@
  *  - /assets/* is content-hashed by Vite, so it can be cache-first.
  */
 
-const CACHE = "lux-shell-v1";
-const CORE = ["/", "/offline.html", "/site.webmanifest"];
+const CACHE = "lux-shell-v2";
+// Cloudflare Pages rewrites /offline.html -> /offline, so the clean URL is used
+// (cache.add() rejects a redirected response and would fail the whole install).
+const CORE = ["/", "/offline", "/site.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(CORE))
+      .then((cache) => Promise.allSettled(CORE.map((path) => cache.add(path))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -52,7 +54,7 @@ self.addEventListener("fetch", (event) => {
           const cache = await caches.open(CACHE);
           const hit = (await cache.match(request)) || (await cache.match("/"));
           if (hit) return hit;
-          const offline = await cache.match("/offline.html");
+          const offline = await cache.match("/offline");
           return offline || Response.error();
         }),
     );
