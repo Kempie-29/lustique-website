@@ -23,6 +23,9 @@
  *    POST /render/content|pdf    -> Browserless
  *    POST /ollama/chat, GET /ollama/tags -> Ollama (nothing else)
  *
+ * Scope `email`:
+ *    POST /email/send {to,subject,body}  -> Brevo transactional email (key in Secrets Store)
+ *
  * Scope `llm` (OpenAI-compatible passthrough; the provider key stays here):
  *    POST /llm/deepseek/chat/completions
  *    GET  /llm/deepseek/models
@@ -49,6 +52,10 @@ const RPC_ALLOW = new Set([
   "save_research",
   // the owner's standing rules, for Aria's system prompt (P8)
   "active_preferences",
+  // the outbox worker (P7): claim approved mail, mark it sent, or back it off
+  "claim_outbox",
+  "mark_outbox_sent",
+  "fail_outbox",
 ]);
 
 const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
@@ -165,6 +172,13 @@ async function handle(request, env) {
     ) {
       if (!may("tools")) return json({ error: "forbidden", need: "tools" }, 403);
       return await toolsLane(request, url, env);
+    }
+
+    // Scope `email` — the outbox worker sends approved mail through Brevo.
+    // The Brevo key is a Secrets Store binding; the sender is EMAIL_FROM.
+    if (url.pathname === "/email/send" && request.method === "POST") {
+      if (!may("email")) return json({ error: "forbidden", need: "email" }, 403);
+      return await sendEmail(request, env);
     }
 
     // Everything below is the agent lane.
@@ -311,6 +325,44 @@ async function toolsLane(request, url, env) {
   }
 
   return json({ error: "not_found" }, 404);
+}
+
+function parseSender(raw) {
+  const match = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(raw || "");
+  if (match) return { name: match[1] || undefined, email: match[2] };
+  return { email: String(raw || "").trim() };
+}
+
+// POST /email/send — one plain-text email through Brevo (POST /v3/smtp/email).
+async function sendEmail(request, env) {
+  const body = await request.json().catch(() => null);
+  const to = body ? String(body.to || "").trim() : "";
+  const subject = body ? String(body.subject || "").trim() : "";
+  const text = body ? String(body.body || "") : "";
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) || !subject || !text) {
+    return json({ error: "bad_request" }, 400);
+  }
+
+  const sender = parseSender(env.EMAIL_FROM);
+  if (!sender.email || !env.BREVO_API_KEY) return json({ error: "sender_not_configured" }, 500);
+
+  const apiKey = String(await env.BREVO_API_KEY.get()).trim();
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": apiKey, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: to }],
+      subject: subject.slice(0, 250),
+      textContent: text,
+    }),
+  });
+
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return json({ error: "brevo_failed", status: res.status, message: out.message || out.code || "send failed" }, 502);
+  }
+  return json({ ok: true, id: out.messageId || null }, 201);
 }
 
 async function supa(env, path, init = {}) {

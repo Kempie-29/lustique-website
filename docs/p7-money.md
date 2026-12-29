@@ -188,19 +188,25 @@ on failure leave `error` and let the retry window re-claim. Cancellation inside
    parameter names (admin-only ones refuse the service key with their message).
 
 **Still open (blockers, not code)**
-- **Outbox drain.** `lux.outbox` still has no worker sending from it. The
-  `RESEND_API_KEY` in `.env.local` returns `API key is invalid` from Resend, and
-  the account's Brevo key lives in the Cloudflare secret store (`BREVO_API_KEY`,
-  bound to workers of the old stack) — so which provider and which domain to
-  send from is an owner decision. Once a working key exists: add `POST
-  /email/send` to `lux-broker` (plus the `email` scope and `n8n-lux`), then one
-  n8n schedule every 5 minutes: `claim_outbox` → send → `mark_outbox_sent` /
-  `fail_outbox` (all three RPCs exist now and are reachable through the broker
-  once `claim_outbox`/`mark_outbox_sent`/`fail_outbox` are added to its
-  `RPC_ALLOW` set).
-- **Yoco.** Checkout creation + signature-verified webhook on `lux-broker`
-  (`YOCO_TEST_*` / `YOCO_LIVE_*` as Worker secrets), calling `record_payment`
-  with the service key. Payments recorded by hand (EFT/cash) work today.
+- **Outbox drain — built, waiting on a working Brevo key.** `lux-broker` now has
+  `POST /email/send` (Brevo, `api-key` = Secrets Store binding `BREVO_API_KEY`,
+  sender `EMAIL_FROM = Lustique Co. <info@lustiqueco.co.za>`), the outbox RPCs
+  are allowed through the broker, and `LUX — Outbox drain` (`v43KM6K7Z3xKmHn1`,
+  every 5 min) is created with the `lux-broker` credential — **not published
+  yet**, because the stored `BREVO_API_KEY` is rejected by Brevo (`401 Key not
+  found`; it dates from 2026-06-14). Owner action: create a new Brevo API key
+  (Settings → SMTP & API → API keys) and update the Cloudflare secret
+  `BREVO_API_KEY` (Secrets Store in place, same name) — then publish the
+  workflow and send a test. (The Worker's 401 came from the live build *before*
+  the whitespace-trim fix in the repo; that trim ships with the next upload.)
+- **Yoco — keys are in place, routes not built.** `YOCO_TEST_SECRET_KEY` and
+  `YOCO_LIVE_SECRET_KEY` are now Worker secrets on `lux-broker` (both were
+  validated against Yoco first). Still needed from the owner: register the
+  webhook `https://lux-broker.summer-cake-2b02.workers.dev/payments/yoco/webhook`
+  in Yoco and store the signing secret as `YOCO_WEBHOOK_SECRET` (or
+  `YOCO_TEST_WEBHOOK_SECRET` / `YOCO_LIVE_WEBHOOK_SECRET`). Then: the checkout
+  route, the signature-verified webhook, and the portal "Pay now" button.
+  Payments recorded by hand (EFT/cash) work today.
 
 **Closed later the same day — see "Follow-ups closed" below**: the served invoice
 PDF and `void`.
