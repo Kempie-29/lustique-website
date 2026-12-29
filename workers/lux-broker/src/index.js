@@ -333,7 +333,14 @@ function parseSender(raw) {
   return { email: String(raw || "").trim() };
 }
 
-// POST /email/send — one plain-text email through Brevo (POST /v3/smtp/email).
+// A binding can be a plain Worker secret (string) or a Secrets Store binding ({ get() }).
+async function secretValue(binding) {
+  if (!binding) return "";
+  return typeof binding === "string" ? binding.trim() : String(await binding.get()).trim();
+}
+
+// POST /email/send — one plain-text email. Resend when RESEND_API_KEY is bound,
+// otherwise Brevo when BREVO_API_KEY is. The sender is EMAIL_FROM.
 async function sendEmail(request, env) {
   const body = await request.json().catch(() => null);
   const to = body ? String(body.to || "").trim() : "";
@@ -344,12 +351,28 @@ async function sendEmail(request, env) {
   }
 
   const sender = parseSender(env.EMAIL_FROM);
-  if (!sender.email || !env.BREVO_API_KEY) return json({ error: "sender_not_configured" }, 500);
+  if (!sender.email) return json({ error: "sender_not_configured" }, 500);
 
-  const apiKey = String(await env.BREVO_API_KEY.get()).trim();
+  const resendKey = await secretValue(env.RESEND_API_KEY);
+  if (resendKey) {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject: subject.slice(0, 250), text }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return json({ error: "resend_failed", status: res.status, message: out.message || out.name || "send failed" }, 502);
+    }
+    return json({ ok: true, provider: "resend", id: out.id || null }, 201);
+  }
+
+  const brevoKey = await secretValue(env.BREVO_API_KEY);
+  if (!brevoKey) return json({ error: "no_email_provider" }, 500);
+
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
-    headers: { "api-key": apiKey, "Content-Type": "application/json", Accept: "application/json" },
+    headers: { "api-key": brevoKey, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
       sender,
       to: [{ email: to }],
@@ -362,7 +385,7 @@ async function sendEmail(request, env) {
   if (!res.ok) {
     return json({ error: "brevo_failed", status: res.status, message: out.message || out.code || "send failed" }, 502);
   }
-  return json({ ok: true, id: out.messageId || null }, 201);
+  return json({ ok: true, provider: "brevo", id: out.messageId || null }, 201);
 }
 
 async function supa(env, path, init = {}) {

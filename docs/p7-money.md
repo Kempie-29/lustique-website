@@ -188,17 +188,17 @@ on failure leave `error` and let the retry window re-claim. Cancellation inside
    parameter names (admin-only ones refuse the service key with their message).
 
 **Still open (blockers, not code)**
-- **Outbox drain — built, waiting on a working Brevo key.** `lux-broker` now has
-  `POST /email/send` (Brevo, `api-key` = Secrets Store binding `BREVO_API_KEY`,
-  sender `EMAIL_FROM = Lustique Co. <info@lustiqueco.co.za>`), the outbox RPCs
-  are allowed through the broker, and `LUX — Outbox drain` (`v43KM6K7Z3xKmHn1`,
+- **Outbox drain — built, waiting on a working email key.** `lux-broker` has
+  `POST /email/send` with **two providers**: Resend when `RESEND_API_KEY` is
+  bound, otherwise Brevo (`BREVO_API_KEY`, Secrets Store) — sender
+  `EMAIL_FROM = Lustique Co. <info@lustiqueco.co.za>`. The outbox RPCs are
+  allowed through the broker and `LUX — Outbox drain` (`v43KM6K7Z3xKmHn1`,
   every 5 min) is created with the `lux-broker` credential — **not published
-  yet**, because the stored `BREVO_API_KEY` is rejected by Brevo (`401 Key not
-  found`; it dates from 2026-06-14). Owner action: create a new Brevo API key
-  (Settings → SMTP & API → API keys) and update the Cloudflare secret
-  `BREVO_API_KEY` (Secrets Store in place, same name) — then publish the
-  workflow and send a test. (The Worker's 401 came from the live build *before*
-  the whitespace-trim fix in the repo; that trim ships with the next upload.)
+  yet**, because the stored Brevo key is rejected (`401 Key not found`; it dates
+  from 2026-06-14). Owner action: either a new **Brevo** API key (update the
+  `BREVO_API_KEY` secret) or a **Resend** key with Sending access (add Worker
+  secret `RESEND_API_KEY`; Resend takes precedence when present) — then publish
+  the workflow and send a test.
 - **Yoco — keys are in place, routes not built.** `YOCO_TEST_SECRET_KEY` and
   `YOCO_LIVE_SECRET_KEY` are now Worker secrets on `lux-broker` (both were
   validated against Yoco first). Still needed from the owner: register the
