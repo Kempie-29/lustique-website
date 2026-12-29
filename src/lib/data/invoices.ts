@@ -1,4 +1,5 @@
 import { lux } from "@/lib/supabase";
+import { invoiceHtml } from "@/lib/invoiceHtml";
 
 /**
  * Typed wrappers for the P7 money RPCs (supabase/migrations/0010_money.sql).
@@ -152,7 +153,45 @@ export async function markInvoicePaid(id: string): Promise<{ ok: boolean; error?
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
+/** Void an invoice — only while nothing has been paid against it. */
+export async function voidInvoice(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await lux().rpc("void_invoice", { p_id: id });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
 /** Sum of paid cents for one invoice (from the payments list already loaded). */
 export function paidFor(payments: PaymentRow[], invoiceId: string): number {
   return payments.filter((p) => p.invoice_id === invoiceId).reduce((sum, p) => sum + p.amount_cents, 0);
+}
+
+const BROKER_URL =
+  (import.meta.env.VITE_BROKER_URL as string | undefined) ?? "https://lux-broker.summer-cake-2b02.workers.dev";
+
+/**
+ * Renders an issued invoice to a PDF via lux-broker (`POST /invoices/pdf`,
+ * authorised by the admin's Supabase session): Browserless draws the HTML, the
+ * Worker stores it in lux-media and stamps `pdf_url` on the invoice.
+ */
+export async function renderInvoicePdf(
+  invoice: InvoiceRow,
+  accessToken: string,
+  clientName?: string | null,
+): Promise<{ ok: boolean; pdfUrl?: string; error?: string }> {
+  if (!invoice.number) return { ok: false, error: "Issue the invoice before making a PDF." };
+  try {
+    const res = await fetch(`${BROKER_URL}/invoices/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({
+        invoice_id: invoice.id,
+        number: invoice.number,
+        html: invoiceHtml(invoice, clientName ?? null),
+      }),
+    });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; pdf_url?: string; error?: string } | null;
+    if (!res.ok || !body?.ok) return { ok: false, error: body?.error ?? "Could not render the PDF." };
+    return { ok: true, pdfUrl: body.pdf_url };
+  } catch {
+    return { ok: false, error: "Could not reach the PDF service." };
+  }
 }

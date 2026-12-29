@@ -6,7 +6,7 @@ This file is the index; each phase has its own spec:
 | Phase | Spec | One line |
 |---|---|---|
 | P6 | [`p6-content-editing.md`](./p6-content-editing.md) | **shipped 2026-12-29** — Website screen writable: content, products, portfolio + photos |
-| P7 | [`p7-money.md`](./p7-money.md) | **core shipped 2026-12-29** — invoices, payments, portal; open: outbox drain + Yoco |
+| P7 | [`p7-money.md`](./p7-money.md) | **shipped 2026-12-29** — invoices, payments, portal, PDF, void; open: outbox drain + Yoco (need a provider key) |
 | P8 | [`p8-growth.md`](./p8-growth.md) | **shipped 2026-12-29 (Parts 1–3)** — tunnel + broker tools lane, research worker, reflection → action; Part 4 open |
 | P9 | [`p9-go-live.md`](./p9-go-live.md) | DNS cut-over to Cloudflare Pages, hardening, rotation, PWA/push |
 

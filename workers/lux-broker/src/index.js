@@ -92,6 +92,15 @@ async function handle(request, env) {
 
     if (url.pathname === "/health") return json({ ok: true });
 
+    // POST /invoices/pdf — admin only, authorised by the caller's Supabase JWT
+    // (not a broker token: this one is called by the dashboard). The dashboard
+    // posts its own invoice HTML; the Worker renders it with Browserless, stores
+    // the PDF in lux-media and stamps pdf_url on the invoice.
+    if (url.pathname === "/invoices/pdf" && request.method === "POST") {
+      const pdf = await invoicePdf(request, env);
+      return pdf;
+    }
+
     const who = await identify(request, env);
     if (!who) return json({ error: "unauthorized" }, 401);
     const may = (scope) => who.scopes.includes(scope);
@@ -302,6 +311,94 @@ async function toolsLane(request, url, env) {
   }
 
   return json({ error: "not_found" }, 404);
+}
+
+async function supa(env, path, init = {}) {
+  return fetch(`${env.SUPABASE_URL}${path}`, {
+    ...init,
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Profile": "lux",
+      "Accept-Profile": "lux",
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
+  });
+}
+
+// A Supabase user JWT → the user's id, but only when their lux profile is admin.
+async function verifyAdmin(request, env) {
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) return null;
+
+  const who = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` },
+  });
+  if (!who.ok) return null;
+  const user = await who.json().catch(() => null);
+  const uid = user && user.id;
+  if (!uid) return null;
+
+  const res = await supa(env, `/rest/v1/profiles?select=role&id=eq.${encodeURIComponent(uid)}`);
+  const rows = await res.json().catch(() => []);
+  const role = Array.isArray(rows) && rows[0] ? rows[0].role : null;
+  return role === "admin" ? uid : null;
+}
+
+async function invoicePdf(request, env) {
+  const uid = await verifyAdmin(request, env);
+  if (!uid) return json({ error: "unauthorized" }, 401);
+
+  const body = await request.json().catch(() => null);
+  const invoiceId = body ? String(body.invoice_id || "") : "";
+  const number = body ? String(body.number || "") : "";
+  const html = body ? String(body.html || "") : "";
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId) || !/^[A-Za-z0-9-]{4,40}$/.test(number) || !html || html.length > 400000) {
+    return json({ error: "bad_request" }, 400);
+  }
+
+  const access = {
+    "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID || "",
+    "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET || "",
+  };
+  const rendered = await fetch(
+    `${env.TOOLS_RENDER_URL}/pdf?token=${encodeURIComponent(env.TOOLS_RENDER_TOKEN || "")}`,
+    {
+      method: "POST",
+      headers: { ...access, "Content-Type": "application/json" },
+      body: JSON.stringify({ html, options: { format: "A4", printBackground: true } }),
+    },
+  );
+  if (!rendered.ok) return json({ error: "render_failed", status: rendered.status }, 502);
+  const pdf = await rendered.arrayBuffer();
+
+  const key = `invoices/${number}.pdf`;
+  const up = await fetch(`${env.SUPABASE_URL}/storage/v1/object/lux-media/${key}`, {
+    method: "POST",
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/pdf",
+      "x-upsert": "true",
+    },
+    body: pdf,
+  });
+  if (!up.ok) {
+    const detail = (await up.text().catch(() => "")).slice(0, 200);
+    return json({ error: "upload_failed", status: up.status, detail }, 502);
+  }
+
+  const pdfUrl = `${env.SUPABASE_URL}/storage/v1/object/public/lux-media/${key}`;
+  const patch = await supa(env, `/rest/v1/invoices?id=eq.${invoiceId}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ pdf_url: pdfUrl }),
+  });
+  if (!patch.ok) return json({ error: "update_failed", status: patch.status }, 502);
+
+  return json({ ok: true, pdf_url: pdfUrl, bytes: pdf.byteLength });
 }
 
 function clamp(raw, fallback, min, max) {

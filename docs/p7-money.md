@@ -1,8 +1,9 @@
 # P7 — Money (invoices, payments, deposits)
 
-**Status:** **core shipped 2026-12-29** — migration `0010_money.sql`, Money
-screen, portal invoices. **Open:** the outbox drain (needs a valid provider key)
-and Yoco (checkout + webhook). See "What shipped" at the bottom.
+**Status:** **core shipped 2026-12-29** — migration `0010` (+ `0013`), Money
+screen, portal invoices, PDF via Browserless, `void`. **Open:** the outbox drain
+(needs a valid provider key) and Yoco (checkout + webhook). See "What shipped"
+and "Follow-ups closed" at the bottom.
 **Goal:** a request becomes a quote, a quote becomes an invoice, an invoice gets
 paid — with a human approving every message that leaves the building.
 
@@ -200,8 +201,43 @@ on failure leave `error` and let the retry window re-claim. Cancellation inside
 - **Yoco.** Checkout creation + signature-verified webhook on `lux-broker`
   (`YOCO_TEST_*` / `YOCO_LIVE_*` as Worker secrets), calling `record_payment`
   with the service key. Payments recorded by hand (EFT/cash) work today.
-- **PDF.** The dashboard uses the browser's Print / PDF; a served PDF needs
-  Browserless through the broker tunnel (P8).
-- No `void` action yet (the enum has it; no RPC or button).
+
+**Closed later the same day — see "Follow-ups closed" below**: the served invoice
+PDF and `void`.
+
+## Follow-ups closed (2026-12-29, later the same day)
+
+**The served invoice PDF**
+- `lux-broker` gained `POST /invoices/pdf` — authorised by the caller's **Supabase
+  user JWT** (GoTrue `/auth/v1/user`, then `lux.profiles.role = 'admin'`), not a
+  broker token, because the dashboard calls it. It renders the posted HTML with
+  Browserless (`/pdf`, A4, printBackground), stores it at
+  `lux-media/invoices/<number>.pdf`, stamps `pdf_url` on the invoice and returns
+  `{ ok, pdf_url, bytes }`.
+- `src/lib/invoiceHtml.ts` — the printable invoice (Lustique Co. header, invoice
+  number, issued/due dates, line items, total due, EFT block from the bank
+  snapshot, footer), pure and escaped; 4 vitest cases (now 59 tests).
+- `renderInvoicePdf(invoice, accessToken, clientName)` in `lib/data/invoices.ts`;
+  Money screen: **Make PDF / Remake PDF** and a **Download PDF** link when
+  `pdf_url` exists (Print stays).
+- Verified: fixture invoice → `POST /invoices/pdf` 401 without a token, 200 with
+  the admin JWT; `{ ok:true, bytes:28562 }`; the returned URL served
+  `application/pdf`; the row carried the `pdf_url`; the template rendered via
+  `/render/pdf` looks right (A4, R4 190 total). Fixture removed afterwards
+  (invoice, request, bank placeholder, stored PDF, counter).
+
+**`void` + deposit helper — migration `0013_money_followups.sql` (applied)**
+- `lux.void_invoice(p_id)` — admin only; refuses when any payment is recorded,
+  returns `false` when already void; audit `invoice.voided`.
+- `record_payment` re-created with a guard: a void invoice cannot take a payment.
+- Money screen: **Void… → Confirm void / Keep** (only for unpaid invoices) and
+  the void pill; `kind = deposit` now prefills the line from the request's
+  `booking_fee_amount` when the invoice form is still empty.
+- Verified in SQL: void → `true`, second call → `false`, payment on void →
+  `invoice … is void`, void on a paid invoice → `invoice … has payments
+  recorded — refund or adjust them first`, audit rows present.
+- Still open from the money list: the **outbox drain** (email provider) and
+  **Yoco** — both need a working key from the owner.
+
 
 

@@ -18,7 +18,9 @@ import {
   paidFor,
   queueInvoiceEmail,
   recordPayment,
+  renderInvoicePdf,
   saveBankDetails,
+  voidInvoice,
   type BankDetails,
   type InvoiceRow,
   type PaymentRow,
@@ -64,7 +66,7 @@ function draftBody(invoice: InvoiceRow, firstName: string): string {
 
 /** Dashboard → Money (P7): draft, issue, send, and record payment. */
 export default function MoneyPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, session } = useAuth();
   const { requests } = useBookings();
   const [params] = useSearchParams();
 
@@ -89,6 +91,7 @@ export default function MoneyPage() {
   const [undo, setUndo] = useState<{ id: string; left: number } | null>(null);
 
   const [payDraft, setPayDraft] = useState<{ id: string; amount: string; method: "eft" | "cash" | "card"; reference: string } | null>(null);
+  const [voiding, setVoiding] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -271,6 +274,40 @@ export default function MoneyPage() {
     setNotice("Marked paid in full.");
   };
 
+  const doVoid = async (invoice: InvoiceRow) => {
+    setBusy(invoice.id);
+    setError(null);
+    setNotice(null);
+    const res = await voidInvoice(invoice.id);
+    setBusy(null);
+    setVoiding(null);
+    if (!res.ok) {
+      setError(res.error ?? "Could not void the invoice.");
+      return;
+    }
+    await reload();
+    setNotice("Invoice voided.");
+  };
+
+  const makePdf = async (invoice: InvoiceRow) => {
+    if (!session?.access_token) {
+      setError("Your session has expired — sign in again.");
+      return;
+    }
+    const req = requests.find((r) => r.id === invoice.request_id);
+    setBusy(invoice.id);
+    setError(null);
+    setNotice(null);
+    const res = await renderInvoicePdf(invoice, session.access_token, req?.full_name ?? null);
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "Could not make the PDF.");
+      return;
+    }
+    await reload();
+    setNotice("PDF saved — use Download PDF.");
+  };
+
   const saveBank = async () => {
     if (!bankDraft.name.trim() || !bankDraft.account.trim()) {
       setError("Bank details need at least an account name and number.");
@@ -391,7 +428,21 @@ export default function MoneyPage() {
                 <input id="inv-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </Field>
               <Field label="Kind" htmlFor="inv-kind">
-                <select id="inv-kind" value={kind} onChange={(e) => setKind(e.target.value as "deposit" | "final")}>
+                <select
+                  id="inv-kind"
+                  value={kind}
+                  onChange={(e) => {
+                    const next = e.target.value as "deposit" | "final";
+                    setKind(next);
+                    // A deposit starts from the request's booking fee when known.
+                    const req = requests.find((r) => r.id === newRequest);
+                    if (next === "deposit" && req?.booking_fee_amount && lines.length === 1 && !lines[0].name.trim()) {
+                      setLines([
+                        { name: `Deposit — ${req.reference}`, qty: "1", unit: String(req.booking_fee_amount) },
+                      ]);
+                    }
+                  }}
+                >
                   <option value="final">Final invoice</option>
                   <option value="deposit">Deposit</option>
                 </select>
@@ -421,6 +472,7 @@ export default function MoneyPage() {
             const req = requests.find((r) => r.id === inv.request_id);
             const isDraft = inv.status === "draft";
             const isPaid = inv.status === "paid";
+            const isVoid = inv.status === "void";
             const sending = composer?.id === inv.id;
 
             return (
@@ -586,12 +638,12 @@ export default function MoneyPage() {
                           {busy === inv.id ? "Issuing…" : "Issue invoice"}
                         </Button>
                       ) : null}
-                      {!isDraft && !isPaid && !sending ? (
+                      {!isDraft && !isPaid && !isVoid && !sending ? (
                         <Button size="sm" onClick={() => openComposer(inv)}>
                           Send invoice…
                         </Button>
                       ) : null}
-                      {!isDraft && !isPaid ? (
+                      {!isDraft && !isPaid && !isVoid ? (
                         <>
                           <Button
                             size="sm"
@@ -617,8 +669,39 @@ export default function MoneyPage() {
                           </Button>
                         </>
                       ) : null}
+                      {!isPaid && !isVoid && paid === 0 ? (
+                        voiding === inv.id ? (
+                          <>
+                            <Button size="sm" disabled={busy === inv.id} onClick={() => void doVoid(inv)}>
+                              {busy === inv.id ? "Voiding…" : "Confirm void"}
+                            </Button>
+                            <Button size="sm" variant="outline" onClick={() => setVoiding(null)}>
+                              Keep
+                            </Button>
+                          </>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => setVoiding(inv.id)}>
+                            Void…
+                          </Button>
+                        )
+                      ) : null}
+                      {!isDraft && !isVoid ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy === inv.id}
+                          onClick={() => void makePdf(inv)}
+                        >
+                          {busy === inv.id ? "Rendering…" : inv.pdf_url ? "Remake PDF" : "Make PDF"}
+                        </Button>
+                      ) : null}
+                      {inv.pdf_url ? (
+                        <Button size="sm" variant="outline" href={inv.pdf_url} target="_blank" rel="noreferrer">
+                          Download PDF
+                        </Button>
+                      ) : null}
                       <Button size="sm" variant="outline" onClick={() => window.print()}>
-                        Print / PDF
+                        Print
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => setOpenId(null)}>
                         Close
