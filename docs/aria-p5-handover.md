@@ -249,15 +249,15 @@ per-consumer scoped tokens, Lustique first.
 **What Pieter still has to do (UI only):**
 1. ~~OpenAI credential `lux-llm-deepseek`~~ — **done** (id
    `R1S5UvTvFoW0vhoJ`); `DeepSeek Flash` now runs on it.
-2. **n8n → new Header Auth credential `lux-broker`** (Header `Authorization`,
-   value `Bearer <LUX_BROKER_TOKEN_N8N>`) so the three schedules stop carrying
-   the token inline. Not created yet.
+2. ~~n8n → Header Auth credential `lux-broker`~~ — **done** (id
+   `vleJa4mLPw30MNL8`); all 11 HTTP nodes in the three schedules use it, the
+   inline `Authorization` header is gone and `validate_workflow` is clean.
 3. Delete the now-unused credentials: `lzl-DeepSeek-API`,
    `Lustique Co. Supabase`, `Supabase Service Role` (other project).
-4. **Rotate the DeepSeek key** — it was pasted into a chat to get it here;
-   rotate in the DeepSeek console, then update the Secrets Store secret
-   `lux_deepseek_default` (the gateway and the broker read the same secret, so
-   nothing else changes).
+4. ~~**Rotate the DeepSeek key**~~ — **done 2026-12-29 06:57 UTC**
+   (`lux_deepseek_default` modified). Re-verified after: gateway
+   `provider_configs/…/test` → `valid` (200), broker `GET /llm/deepseek/models`
+   → 200, broker `POST /llm/deepseek/chat/completions` → `pong` (07:09 UTC).
 
 **Redaction lessons (all fixed 2026-12-28).** The Granite pass over-flags, so
 `Apply model redactions` filters it: an entity must contain a digit or be a run
