@@ -1,9 +1,9 @@
 # P8 — Growth (research lane, reflection → action, content cadence)
 
-**Status:** **shipped 2026-12-29 (Parts 2–3)** — migration `0011_growth.sql`,
-broker RPCs, n8n `LUX — Research worker`, reflection → action on the Aria screen.
-**Open:** Part 1 (broker → VPS tunnel routes, `cloudflared`) and the preference
-reaching Aria's prompt. See "What shipped" at the bottom.
+**Status:** **shipped 2026-12-29** — Parts 1–3: migration `0011`/`0012`, the
+`lux-tools` tunnel + broker tool routes, n8n `LUX — Research worker`, reflection
+→ action, standing rules in Aria's prompt. **Only Part 4** (content cadence, GA4
+events, internal-linking test) is untouched. See "What shipped" at the bottom.
 **Goal:** Aria stops being only a mirror of today and starts feeding the business:
 research that is sourced, lessons that turn into decisions, and a content cadence
 that compounds.
@@ -174,13 +174,18 @@ backoff, 3 strikes → failed). All broker calls use the `lux-broker` credential
    was claimed, searched, summarised and closed: status `done`, `result` has
    `brief_id` + `sources: 6`; 6 `research_sources` rows; a brief in `lux.briefs`;
    notification "Research ready: …" on the Aria screen.
-2. ⏳ Broker `/search` etc. — **not built** (Part 1, see below). The SearXNG port
-   stays on `127.0.0.1` on the VPS; nothing new is exposed.
+2. ✅ Broker `/search` 200 with a `tools`-scoped token (mac-cli), 403 with a token
+   without it (n8n-lux before the scope was added); without the Access service
+   token the hostname answers 403 at the edge. The SearXNG port stays on
+   `127.0.0.1` on the VPS.
 3. ✅ Queries are derived from the job topic only — no client data is read on
-   this path at all.
-4. ⚠️ Approve → `lux.propose` → job + suggestion, verified in SQL; Dismiss →
-   `agent_feedback`. **The preference is stored but Aria's system prompt does not
-   read `agent_preferences` yet** (see below).
+   this path at all. The broker scrubs e-mail / SA-phone patterns as a backstop
+   (`hello test@example.com 082 123 4567 world` → `hello world`) and logs only
+   the query hash.
+4. ✅ Approve → `lux.propose` → job + suggestion; Dismiss → `agent_feedback`.
+   **Standing rules now reach Aria's prompt**: live check — a temporary rule was
+   saved, Aria was asked through the webhook and replied “You have one standing
+   rule: always mention the trial when you quote a price.” (rule removed after).
 5. ✅ A job with no search results calls `finish_job(p_error)` and is retried,
    then failed after 3 attempts, without blocking the queue (kind filter).
 
@@ -191,21 +196,54 @@ backoff, 3 strikes → failed). All broker calls use the `lux-broker` credential
 - The `Finish job` payload read `$json` after the Notify node (so `p_id` was
   undefined); it now reads `$('Merge save result').item.json`.
 
-**Still open**
-- **Part 1 — broker → VPS routes.** A `cloudflared` tunnel + Access service token
-  for SearXNG/Browserless/Ollama, and the `/search`, `/render/*`, `/ollama/*`
-  routes on the Worker. Deferred: the VPS's existing `n8n-lzs` tunnel serves the
-  public n8n hostname and should not be edited casually; a separate tunnel
-  (`lux-tools`) is the clean way. n8n reaches the tools by container name, so
-  nothing is blocked meanwhile.
-- **Preferences in the prompt.** Aria's chat workflow (`4uUB6KiSJiFY4t6S`) needs a
-  `Get preferences` step (agent_preferences where active) appended to its system
-  message so a saved rule actually steers her.
-- **Browserless page reads** are not in the worker yet (search snippets only);
-  the credential `VPS-Browserless` is there for when they are.
-- `invoice_build` / `draft_quote` approvals queue jobs that no worker claims yet
-  (only `research` is claimed) — they sit `queued` by design.
-- Journal cadence, venue pages, GA4 events and the internal-linking test (Part 4)
-  were not touched.
+## Follow-ups closed (2026-12-29, later the same day)
+
+**Part 1 — the tunnel and the broker's `tools` lane**
+- Cloudflare Tunnel `lux-tools` (`5442c49b-d096-4a3c-a7d1-531711d080d2`), remote
+  config: `lux-search.layerzerostudios.com` → `127.0.0.1:8080`,
+  `lux-render.` → `:3000`, `lux-ollama.` → `:11434`. New hostnames (the old
+  `search.`/`browser.` records point at the dormant `hermes-vps-pilot` tunnel
+  and were left alone).
+- One Access service token (`lux-broker tools`) and three Access applications,
+  each `non_identity` with only that token — without the headers the hostnames
+  answer 403 at the edge.
+- Connector: `docker run --name lux-tools-tunnel --network host
+  cloudflare/cloudflared:latest tunnel run --token …` on the VPS (host network,
+  so the 127.0.0.1-bound tools are reachable).
+- `lux-broker` gained scope `tools` — `GET /search` (query scrubbed of e-mail /
+  SA-phone patterns, only its sha256 logged), `POST /render/content|pdf`,
+  `POST /ollama/chat`, `GET /ollama/tags` (nothing else). New bindings:
+  `TOOLS_SEARCH_URL`, `TOOLS_RENDER_URL`, `TOOLS_OLLAMA_URL` (vars);
+  `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, `TOOLS_RENDER_TOKEN`
+  (secrets, because Browserless wants its own token on top of Access). Scope
+  `tools` is on `mac-cli` and `n8n-lux`; `BROKER_CONSUMERS` was rebuilt from the
+  two known tokens (same names/scopes plus `tools`).
+- Also added: `RPC_ALLOW` includes `active_preferences`.
+
+**Standing rules in Aria's prompt** (`4uUB6KiSJiFY4t6S`, active `87c56a66`)
+- `lux.active_preferences()` RPC (0012) — admin or service, returns the active
+  rules as JSON.
+- Aria workflow: `Apply model redactions → Get preferences (broker) → Add
+  preferences (code) → Aria`, and the system message gained a *Standing rules
+  from the owner* section fed by `$json.preferences`. Live check done through the
+  webhook with an admin session (see acceptance 4).
+
+**Browserless page reads in the research worker** (`9k002ez86xBNrI5c`, active `68db946b`)
+- `Collect sources → Split sources → Read page (broker /render/content, top 2
+  sources per job) → Extract quote (strip scripts/tags, 400 chars) → Regroup
+  (falls back to the search snippet if the page is a bot challenge) → Any
+  sources?`. Re-run: job `done`, 6 sources with page text (e.g. “Bridal makeup
+  for 2027 is focused on timeless, polished soft glam…”).
+
+**Unclaimable jobs** (0012)
+- `decide_reflection` now only queues `research`. Approving an `invoice_build` /
+  `draft_quote` proposal records a suggestion (no stuck job) until a worker for
+  those kinds exists.
+
+**Still not done — Part 4 only**: journal/guides cadence, venue pages, GA4 event
+wiring, the internal-linking test. Also: the `VPS-Browserless` / `SearXNG-on-VPS`
+n8n credentials are now redundant for the research worker (it goes through the
+broker), and the P7 invoice PDF can now use the broker's `/render/pdf`.
+
 
 

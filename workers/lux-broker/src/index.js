@@ -18,6 +18,11 @@
  *    POST /notifications  {title,body,severity}  -> queued for the Aria screen
  *    POST /reflections    {week_start,critique,proposal} -> agent_reflections
  *
+ * Scope `tools` (the VPS lane over a Cloudflare Tunnel + Access service token):
+ *    GET  /search?q=…            -> SearXNG /search?format=json (query scrubbed)
+ *    POST /render/content|pdf    -> Browserless
+ *    POST /ollama/chat, GET /ollama/tags -> Ollama (nothing else)
+ *
  * Scope `llm` (OpenAI-compatible passthrough; the provider key stays here):
  *    POST /llm/deepseek/chat/completions
  *    GET  /llm/deepseek/models
@@ -42,7 +47,12 @@ const RPC_ALLOW = new Set([
   "claim_jobs",
   "finish_job",
   "save_research",
+  // the owner's standing rules, for Aria's system prompt (P8)
+  "active_preferences",
 ]);
+
+const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+const PHONE_RE = /(?:\+?27|0)[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{4}/g;
 const SEVERITIES = new Set(["info", "attention", "urgent"]);
 
 export default {
@@ -136,6 +146,18 @@ async function handle(request, env) {
       });
     }
 
+    // Scope `tools` — the VPS lane over a Cloudflare Tunnel (SearXNG, Browserless,
+    // Ollama). Only these five shapes are forwarded; the Access service token
+    // never leaves the Worker.
+    if (
+      url.pathname === "/search" ||
+      url.pathname.startsWith("/render/") ||
+      url.pathname.startsWith("/ollama/")
+    ) {
+      if (!may("tools")) return json({ error: "forbidden", need: "tools" }, 403);
+      return await toolsLane(request, url, env);
+    }
+
     // Everything below is the agent lane.
     if (!may("supabase.agent")) return json({ error: "forbidden", need: "supabase.agent" }, 403);
 
@@ -214,6 +236,72 @@ async function handle(request, env) {
 
     return json({ error: "not_found" }, 404);
   }
+}
+
+function scrubQuery(raw) {
+  return String(raw || "")
+    .replace(EMAIL_RE, " ")
+    .replace(PHONE_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// The VPS lane. Everything is fetched with the Access service token; a search
+// query is scrubbed of e-mail / SA phone patterns as a backstop and only its
+// hash is logged.
+async function toolsLane(request, url, env) {
+  const access = {
+    "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID || "",
+    "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET || "",
+  };
+
+  if (url.pathname === "/search") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const q = scrubQuery(url.searchParams.get("q"));
+    if (!q) return json({ error: "q_required" }, 400);
+    console.log(JSON.stringify({ evt: "search", q: await sha256Hex(q), chars: q.length }));
+    const res = await fetch(`${env.TOOLS_SEARCH_URL}/search?q=${encodeURIComponent(q)}&format=json`, {
+      headers: { ...access, Accept: "application/json" },
+    });
+    return relay(res);
+  }
+
+  if (url.pathname.startsWith("/render/")) {
+    const sub = url.pathname.slice("/render".length);
+    if (request.method !== "POST" || (sub !== "/content" && sub !== "/pdf")) {
+      return json({ error: "not_allowed", path: sub }, 403);
+    }
+    const res = await fetch(`${env.TOOLS_RENDER_URL}${sub}?token=${encodeURIComponent(env.TOOLS_RENDER_TOKEN || "")}`, {
+      method: "POST",
+      headers: { ...access, "Content-Type": "application/json" },
+      body: await request.text(),
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: {
+        "Content-Type": res.headers.get("content-type") || "application/json",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  if (url.pathname === "/ollama/chat") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const res = await fetch(`${env.TOOLS_OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { ...access, "Content-Type": "application/json" },
+      body: await request.text(),
+    });
+    return relay(res);
+  }
+
+  if (url.pathname === "/ollama/tags") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const res = await fetch(`${env.TOOLS_OLLAMA_URL}/api/tags`, { headers: access });
+    return relay(res);
+  }
+
+  return json({ error: "not_found" }, 404);
 }
 
 function clamp(raw, fallback, min, max) {
