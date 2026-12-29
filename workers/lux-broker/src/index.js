@@ -34,7 +34,15 @@
  *           `lux_deepseek_default`, scopes ai_gateway + workers).
  */
 
-const RPC_ALLOW = new Set(["snapshot", "revenue_summary"]);
+const RPC_ALLOW = new Set([
+  // reads the schedules use
+  "snapshot",
+  "revenue_summary",
+  // the research worker (P8): claim a job, save its brief + sources, close it
+  "claim_jobs",
+  "finish_job",
+  "save_research",
+]);
 const SEVERITIES = new Set(["info", "attention", "urgent"]);
 
 export default {

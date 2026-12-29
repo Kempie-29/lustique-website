@@ -7,7 +7,7 @@ This file is the index; each phase has its own spec:
 |---|---|---|
 | P6 | [`p6-content-editing.md`](./p6-content-editing.md) | **shipped 2026-12-29** — Website screen writable: content, products, portfolio + photos |
 | P7 | [`p7-money.md`](./p7-money.md) | **core shipped 2026-12-29** — invoices, payments, portal; open: outbox drain + Yoco |
-| P8 | [`p8-growth.md`](./p8-growth.md) | research lane (SearXNG / Browserless / Ollama via the broker), reflection → action, content cadence |
+| P8 | [`p8-growth.md`](./p8-growth.md) | **shipped 2026-12-29 (Parts 2–3)** — research worker + reflection → action; open: VPS tunnel routes, preference in the prompt |
 | P9 | [`p9-go-live.md`](./p9-go-live.md) | DNS cut-over to Cloudflare Pages, hardening, rotation, PWA/push |
 
 ## Conventions every phase must keep

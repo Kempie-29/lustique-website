@@ -1,6 +1,9 @@
 # P8 — Growth (research lane, reflection → action, content cadence)
 
-**Status:** spec only (not started). Written 2026-12-29.
+**Status:** **shipped 2026-12-29 (Parts 2–3)** — migration `0011_growth.sql`,
+broker RPCs, n8n `LUX — Research worker`, reflection → action on the Aria screen.
+**Open:** Part 1 (broker → VPS tunnel routes, `cloudflared`) and the preference
+reaching Aria's prompt. See "What shipped" at the bottom.
 **Goal:** Aria stops being only a mirror of today and starts feeding the business:
 research that is sourced, lessons that turn into decisions, and a content cadence
 that compounds.
@@ -123,4 +126,86 @@ SQL: `attempts`, `run_after`, 3 strikes → `failed`).
   that can call tools.
 - **Source rot** — `research_sources` keeps `fetched_at`; anything older than 90
   days is treated as stale in a brief.
+
+## What shipped (2026-12-29)
+
+**Database — `0011_growth.sql` (applied)**
+- `lux.jobs.claimed_by`, `lux.research_sources.job_id` (→ jobs, cascade),
+  `lux.agent_preferences.decided_by`, `lux.agent_reflections.decision`
+  (`approved` | `dismissed`), `decided_at`, `decided_by`; index
+  `jobs (kind, status, run_after)`.
+- `claim_jobs(p_limit, p_kind)` — replaces the one-argument version (dropped
+  first so PostgREST cannot see two overloads). Optional kind filter, and it
+  reclaims a job that has been `running` for over 15 minutes (attempts < 3).
+- `save_research(p_job, p_topic, p_body, p_sources)` (service) — one `briefs` row
+  (`status = 'ready'`) plus one `research_sources` row per URL, with the audit
+  row `research.saved`.
+- `decide_reflection(p_id, p_decision, p_index)` (admin) — **approved** queues the
+  proposal through `lux.propose` (so the job *and* an Aria suggestion are
+  created, dedupe `reflection:<id>:<i>`); **dismissed** writes
+  `agent_feedback(kind='dismiss')`. Nothing is applied on its own.
+- `save_preference(p_rule, p_scope, p_source)` and `create_task(p_title, …)`
+  (admin) — the other two ways a proposal can land.
+
+**Broker — `workers/lux-broker` (redeployed via the Cloudflare API)**
+- `RPC_ALLOW` now includes `claim_jobs`, `finish_job`, `save_research`. The
+  Worker was re-uploaded minified+gzipped with `inherit` bindings for the four
+  secrets (`SUPABASE_SERVICE_ROLE_KEY`, `BROKER_CONSUMERS`, `BROKER_TOKEN`,
+  `DEEPSEEK_API_KEY`) — verified after: `/health` 200, `/rpc/snapshot` 200,
+  `/rpc/claim_jobs {"p_limit":0}` → 200 `[]`, `/llm/deepseek/models` 200.
+
+**n8n — `LUX — Research worker` (`9k002ez86xBNrI5c`, published)**
+Every 15 minutes: `claim_jobs(p_kind=research)` → 2 queries per job (topic,
+topic + " Pretoria South Africa") → SearXNG (`http://lzs-searxng:8080/search`,
+container name on the VPS docker network) → up to 5 de-duplicated sources per job
+→ `Any sources?` → **true**: DeepSeek (`deepseek-chat`) via the broker writes the
+brief → `save_research` → notification "Research ready: <topic>" → `finish_job`.
+→ **false**: `finish_job` with `p_error = "no search results"` (retries with
+backoff, 3 strikes → failed). All broker calls use the `lux-broker` credential.
+
+**Dashboard — Aria screen**
+- `GrowthPanels.tsx`: **Weekly reflection** (critique + one card per proposal with
+  Approve & queue / Make it a rule / Make a task / Dismiss) and **Research**
+  (latest brief with its numbered sources). Owner-only.
+- `src/lib/data/growth.ts`: typed wrappers for the five RPCs.
+
+**Acceptance — run 2026-12-29**
+1. ✅ A job enqueued as `research {"topic":"bridal hair and makeup trends Pretoria 2027"}`
+   was claimed, searched, summarised and closed: status `done`, `result` has
+   `brief_id` + `sources: 6`; 6 `research_sources` rows; a brief in `lux.briefs`;
+   notification "Research ready: …" on the Aria screen.
+2. ⏳ Broker `/search` etc. — **not built** (Part 1, see below). The SearXNG port
+   stays on `127.0.0.1` on the VPS; nothing new is exposed.
+3. ✅ Queries are derived from the job topic only — no client data is read on
+   this path at all.
+4. ⚠️ Approve → `lux.propose` → job + suggestion, verified in SQL; Dismiss →
+   `agent_feedback`. **The preference is stored but Aria's system prompt does not
+   read `agent_preferences` yet** (see below).
+5. ✅ A job with no search results calls `finish_job(p_error)` and is retried,
+   then failed after 3 attempts, without blocking the queue (kind filter).
+
+**Found while testing (both fixed)**
+- `deepseek-flash` spent the entire `max_tokens` budget on reasoning and returned
+  empty content (`finish_reason: length`, 900 reasoning tokens) — the brief now
+  uses `deepseek-chat`, and a deterministic source list is kept as a fallback.
+- The `Finish job` payload read `$json` after the Notify node (so `p_id` was
+  undefined); it now reads `$('Merge save result').item.json`.
+
+**Still open**
+- **Part 1 — broker → VPS routes.** A `cloudflared` tunnel + Access service token
+  for SearXNG/Browserless/Ollama, and the `/search`, `/render/*`, `/ollama/*`
+  routes on the Worker. Deferred: the VPS's existing `n8n-lzs` tunnel serves the
+  public n8n hostname and should not be edited casually; a separate tunnel
+  (`lux-tools`) is the clean way. n8n reaches the tools by container name, so
+  nothing is blocked meanwhile.
+- **Preferences in the prompt.** Aria's chat workflow (`4uUB6KiSJiFY4t6S`) needs a
+  `Get preferences` step (agent_preferences where active) appended to its system
+  message so a saved rule actually steers her.
+- **Browserless page reads** are not in the worker yet (search snippets only);
+  the credential `VPS-Browserless` is there for when they are.
+- `invoice_build` / `draft_quote` approvals queue jobs that no worker claims yet
+  (only `research` is claimed) — they sit `queued` by design.
+- Journal cadence, venue pages, GA4 events and the internal-linking test (Part 4)
+  were not touched.
+
 

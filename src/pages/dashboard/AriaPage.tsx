@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Seo } from "@/components/Seo";
 import { Button } from "@/components/primitives/Button";
+import { ReflectionPanel, ResearchPanel } from "@/components/dashboard/GrowthPanels";
 import { useAuth } from "@/lib/auth/auth";
 import { lux } from "@/lib/supabase";
 import { fetchSnapshot, type Snapshot } from "@/lib/data/rpc";
@@ -181,8 +182,12 @@ export default function AriaPage() {
         )}
       </section>
 
+      {isAdmin ? <ReflectionPanel /> : null}
+      {isAdmin ? <ResearchPanel /> : null}
+
       <section className="dash__panel">
         <div className="dash__panel-head"><h2>Last 7 days of model use</h2></div>
+
         {usage.length === 0 ? (
           <p className="muted">No model calls recorded yet.</p>
         ) : (
