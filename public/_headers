@@ -1,5 +1,4 @@
-# Cloudflare Pages headers — mirrors the rules in vercel.json so the site
-# behaves the same whichever host serves it.
+# Cloudflare Pages headers for the rebuild.
 # Docs: https://developers.cloudflare.com/pages/configuration/headers/
 #
 # One rule per header: Pages *joins* the value of every matching rule, so a

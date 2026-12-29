@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Seo } from "@/components/Seo";
 import { Button } from "@/components/primitives/Button";
+import { HoldToConfirm } from "@/components/primitives/HoldToConfirm";
 import { Field } from "@/components/primitives/Field";
 import { useBookings } from "@/hooks/useBookings";
 import { useAuth } from "@/lib/auth/auth";
@@ -87,7 +88,6 @@ export default function MoneyPage() {
   const [kind, setKind] = useState<"deposit" | "final">("final");
 
   const [composer, setComposer] = useState<{ id: string; to: string; subject: string; body: string } | null>(null);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ id: string; left: number } | null>(null);
 
   const [payDraft, setPayDraft] = useState<{ id: string; amount: string; method: "eft" | "cash" | "card"; reference: string } | null>(null);
@@ -203,7 +203,6 @@ export default function MoneyPage() {
       subject: `Invoice ${invoice.number} from Lustique Co.`,
       body: draftBody(invoice, firstName),
     });
-    setConfirming(null);
   };
 
   const send = async () => {
@@ -218,7 +217,6 @@ export default function MoneyPage() {
     }
     setUndo({ id: res.outboxId, left: 60 });
     setComposer(null);
-    setConfirming(null);
     await reload();
     setNotice("Invoice queued — press Undo if that was too quick.");
   };
@@ -558,29 +556,26 @@ export default function MoneyPage() {
                           onChange={(e) => setComposer({ ...composer, body: e.target.value })}
                         />
                         <div className="btn-row">
-                          {!confirming ? (
-                            <Button size="sm" onClick={() => setConfirming(inv.id)}>
-                              Send invoice…
-                            </Button>
-                          ) : (
-                            <Button size="sm" onClick={() => void send()} disabled={busy === inv.id}>
-                              Confirm — send to {composer.to}
-                            </Button>
-                          )}
+                          <HoldToConfirm
+                            onConfirm={() => void send()}
+                            disabled={busy === inv.id || !composer.to}
+                            aria-label={`Hold to send the invoice to ${composer.to || "the client"}`}
+                          >
+                            Hold to send to {composer.to || "the client"}
+                          </HoldToConfirm>
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => {
                               setComposer(null);
-                              setConfirming(null);
                             }}
                           >
                             Cancel
                           </Button>
                         </div>
                         <p className="muted quote-composer__hint">
-                          You have 60 seconds to undo. Only you can send; the outbox holds it until the
-                          worker picks it up.
+                          Press and hold the button to send — you have 60 seconds to undo. Only you can
+                          send; the outbox holds it until the worker picks it up.
                         </p>
                       </>
                     ) : null}

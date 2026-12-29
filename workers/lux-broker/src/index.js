@@ -152,11 +152,21 @@ async function handle(request, env) {
         },
         body: request.method === "GET" ? undefined : await request.text(),
       });
-      // Stream it straight back: the chat-model nodes may ask for SSE.
+      const ctype = res.headers.get("content-type") || "application/json";
+      // A plain JSON completion carries `usage` — log its tokens for the Aria
+      // screen before handing the body back. SSE passes straight through.
+      if (request.method === "POST" && sub === "/chat/completions" && ctype.includes("application/json")) {
+        const text = await res.text();
+        if (res.ok) await logUsage(env, text);
+        return new Response(text, {
+          status: res.status,
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+        });
+      }
       return new Response(res.body, {
         status: res.status,
         headers: {
-          "Content-Type": res.headers.get("content-type") || "application/json",
+          "Content-Type": ctype,
           "Cache-Control": "no-store",
         },
       });
@@ -386,6 +396,45 @@ async function sendEmail(request, env) {
     return json({ error: "brevo_failed", status: res.status, message: out.message || out.code || "send failed" }, 502);
   }
   return json({ ok: true, provider: "brevo", id: out.messageId || null }, 201);
+}
+
+// Tokens from a DeepSeek completion → lux.agent_usage (what the Aria screen
+// shows). Never throws: a usage row is not worth failing a chat over.
+// cost_usd stays 0 unless USAGE_PRICES is set to a per-token USD table, e.g.
+// {"deepseek-chat":{"in":0.00000027,"hit":0.00000007,"out":0.0000011}}.
+async function logUsage(env, bodyText) {
+  try {
+    const out = JSON.parse(bodyText);
+    const u = out && out.usage;
+    if (!u) return;
+    let cost = 0;
+    try {
+      const prices = JSON.parse(env.USAGE_PRICES || "{}");
+      const p = prices[out.model];
+      if (p) {
+        const hit = Number(u.prompt_cache_hit_tokens || 0);
+        cost =
+          (Number(u.prompt_tokens || 0) - hit) * (p.in || 0) +
+          hit * (p.hit || 0) +
+          Number(u.completion_tokens || 0) * (p.out || 0);
+      }
+    } catch {
+      /* no price table — tokens only */
+    }
+    await supa(env, "/rest/v1/agent_usage", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        model: String(out.model || "deepseek").slice(0, 60),
+        tokens_in: Number(u.prompt_tokens || 0) || 0,
+        tokens_out: Number(u.completion_tokens || 0) || 0,
+        cache_hit_tokens: Number(u.prompt_cache_hit_tokens || 0) || 0,
+        cost_usd: Math.round(cost * 1e6) / 1e6,
+      }),
+    });
+  } catch {
+    /* ignore */
+  }
 }
 
 async function supa(env, path, init = {}) {

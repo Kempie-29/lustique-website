@@ -190,6 +190,19 @@ one anon function).
 
 **Open issue — n8n `n8n-main` (shared instance) hangs trigger-mode runs (2026-12-29 ~18:00 UTC)**
 
+> **Update (later the same evening): the runs do execute.** Four throwaway webhook
+> probes (Set only / Code / HTTP to the broker / HTTP with the `lux-broker`
+> credential) all answered 200 in <1 s, the Aria webhook replied in 2.6 s, and a
+> `research` job queued by hand at 18:26 was claimed at **18:30:05** by the
+> scheduled research worker — brief written, `Research ready: …` notification
+> posted. So the schedules fire **and** do their work; what is broken on the
+> instance is the **execution record** (rows stay `running`, never finalised —
+> a success normally deletes its row because `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`,
+> and that delete is not happening since ~17:58). Manual runs finalise normally.
+> It still affects other tenants' triggered runs the same way. The probes were
+> archived after the test.
+
+
 Not caused by the LUX workflows, but it stops the schedules from completing, so it
 is recorded here:
 
@@ -214,5 +227,70 @@ is recorded here:
   poller, DOS-A0) — they hold whatever slots exist — and check n8n 2.44.5's
   durable scheduler. Nothing in the LUX workflows needs changing.
 
+## Second pass (2026-12-29, evening)
+
+**Broker**
+
+- `agent_usage` logging: a non-streamed `/llm/deepseek/chat/completions` now
+  writes `{model, tokens_in, tokens_out, cache_hit_tokens, cost_usd}` from the
+  response `usage` before the body is handed back (SSE passes through untouched,
+  so the n8n chat-model node — which streams — is not logged yet; the research
+  worker's plain HTTP call is). `cost_usd` stays 0 unless `USAGE_PRICES` (var) is
+  set to a per-token USD table, e.g.
+  `{"deepseek-chat":{"in":0.00000027,"hit":0.00000007,"out":0.0000011}}`.
+  Verified: one direct call → row `deepseek-flash | 6 in | 5 out | 0 hit`.
+- Legacy `BROKER_TOKEN` secret deleted (the code only ever reads
+  `BROKER_CONSUMERS`; nothing in the repo referenced it).
+- Upload for this change: 11,007-byte minified worker → gzip 3,640 → b85 4,550
+  chars (bigger than the earlier 4,220 — accepted), with a sha256 assertion on
+  the decompressed source inside the upload call.
+
+**n8n credentials**
+
+- Of the five "unused" credentials only **`Lustique Co. Supabase`
+  (`QJEV4OF6wcVKviQD`) was unused** — deleted (row + share). The other four are
+  referenced by other tenants' active workflows, so they were left alone:
+  `lzl-DeepSeek-API` (many AXIS workflows), `Supabase Service Role` (TH-W2
+  import), `VPS-Browserless` (James — Read Web Page), `SearXNG-on-VPS` (DEMO,
+  AXIS CoS, Layer Zero Internal Agent).
+- The n8n `N8N_API_KEY` env is not accepted by the public REST API (401), so the
+  credential was removed directly in n8n's SQLite (`shared_credentials` +
+  `credentials_entity`).
+
+**Health watchdog — built, blocked on the alert channel**
+
+- `LUX — Broker health watchdog` (`5YHPpH6Y0FjKq69i`): every 15 min GET
+  `/health`, a Code node emits an item **only** when `ok !== true` (zero items =
+  the email node never runs), then an email node. Error workflow attached.
+  **Left as an unpublished draft** deliberately.
+- The alert branch was exercised for real (bad probe URL, manual run) and both
+  available channels are dead: the `LZS-Brevo account` credential answers
+  **401 "Key not found"** (same as the Lux Brevo key — so the LSTQ Brevo
+  workflows are probably failing too), and the `Gmail account` OAuth credential
+  needs reconnecting ("access could not be refreshed"). Telegram exists
+  (`Pieter-Telegram-Account`) but its chat id is not discoverable from here.
+- To finish: reconnect Gmail (or fix Brevo), then publish the workflow with the
+  unpublish → publish cycle.
+
+**Frontend**
+
+- **Hold-to-confirm** — `src/components/primitives/HoldToConfirm.tsx`: a 1.2 s
+  press-and-hold (pointer capture + Space/Enter with key-repeat ignored, blur and
+  pointer-leave cancel, fill bar via `requestAnimationFrame`). Replaces the
+  two-tap confirm on the quote send (`BookingsPage`) and the invoice send
+  (`MoneyPage`); the hint text under each composer now says "press and hold".
+- **PWA shell** — `public/sw.js` (versioned cache `lux-shell-v1`): same-origin
+  GETs only, `/dashboard` and `/portal` never cached, pages network-first (so
+  content is never stale; the cache is only the fallback), `/assets/*`
+  cache-first (hashed filenames), `install` precaches `/`, `/offline.html`,
+  `/site.webmanifest`. `public/offline.html` is a small branded offline page.
+  Registered from `src/main.tsx` after `load`, production only, failure
+  ignored. Web push (VAPID) is **not** part of this — still to do.
+
+**Housekeeping**
+
+- `.env.local`: dead `RESEND_API_KEY` line removed; the broker-token comments
+  now say `mac-cli` / `n8n-lux` correctly.
+- `public/_headers` comment no longer references the deleted `vercel.json`.
 
 

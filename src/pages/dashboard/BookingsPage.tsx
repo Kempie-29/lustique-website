@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Seo } from "@/components/Seo";
 import { StatusPill } from "@/components/dashboard/StatusPill";
 import { Button } from "@/components/primitives/Button";
+import { HoldToConfirm } from "@/components/primitives/HoldToConfirm";
 import { useBookings } from "@/hooks/useBookings";
 import { useAuth } from "@/lib/auth/auth";
 import type { BookingRequest } from "@/lib/data/bookings";
@@ -32,7 +33,6 @@ export default function BookingsPage() {
   const { requests, loading, error, reload } = useBookings();
   const [openId, setOpenId] = useState<string | null>(null);
   const [bodies, setBodies] = useState<Record<string, string>>({});
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ id: string; left: number } | null>(null);
@@ -64,7 +64,6 @@ export default function BookingsPage() {
       return;
     }
     setUndo({ id: res.outboxId, left: 60 });
-    setConfirmingId(null);
     setOpenId(null);
     await reload();
     setNotice("Quote queued — press Undo if that was too quick.");
@@ -101,7 +100,6 @@ export default function BookingsPage() {
       <div className="booking-list">
         {requests.map((r) => {
           const open = openId === r.id;
-          const confirming = confirmingId === r.id;
           return (
             <article key={r.id} className="booking-card">
               <div className="booking-card__top">
@@ -125,7 +123,6 @@ export default function BookingsPage() {
                     size="sm"
                     onClick={() => {
                       setOpenId(r.id);
-                      setConfirmingId(null);
                       setBodies((b) => ({ ...b, [r.id]: b[r.id] ?? draftFor(r) }));
                     }}
                   >
@@ -154,28 +151,26 @@ export default function BookingsPage() {
                     onChange={(e) => setBodies((b) => ({ ...b, [r.id]: e.target.value }))}
                   />
                   <div className="btn-row">
-                    {!confirming ? (
-                      <Button variant="primary" size="sm" onClick={() => setConfirmingId(r.id)}>
-                        Send quote…
-                      </Button>
-                    ) : (
-                      <Button variant="primary" size="sm" onClick={() => send(r)} disabled={busyId === r.id}>
-                        Confirm — send to {r.email}
-                      </Button>
-                    )}
+                    <HoldToConfirm
+                      onConfirm={() => void send(r)}
+                      disabled={busyId === r.id || !r.email}
+                      aria-label={`Hold to send the quote to ${r.email ?? "the client"}`}
+                    >
+                      Hold to send to {r.email ?? "the client"}
+                    </HoldToConfirm>
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => {
                         setOpenId(null);
-                        setConfirmingId(null);
                       }}
                     >
                       Cancel
                     </Button>
                   </div>
                   <p className="muted quote-composer__hint">
-                    You have 60 seconds to undo after sending. Aria can draft these, but only you can send.
+                    Press and hold the button to send. You have 60 seconds to undo after sending. Aria can
+                    draft these, but only you can send.
                   </p>
                 </div>
               ) : null}

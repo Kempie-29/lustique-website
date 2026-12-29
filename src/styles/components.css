@@ -78,6 +78,23 @@
 .btn--lg { padding: 0.95em 1.9em; font-size: var(--step-0); }
 .btn--sm { padding: 0.55em 1.1em; font-size: 0.72rem; }
 
+/* Hold-to-confirm (components/primitives/HoldToConfirm.tsx) — the fill grows
+   across the button while it is held; releasing early cancels. */
+.hold-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hold-btn__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+}
+.hold-btn__label {
+  position: relative;
+}
+
 .btn-row {
   display: flex;
   flex-wrap: wrap;
