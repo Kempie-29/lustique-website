@@ -100,4 +100,5 @@ docs/brand/     art direction for photography and grading
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) before editing.
+Where the build goes next: [docs/roadmap.md](./docs/roadmap.md) (P6–P9 specs).
 

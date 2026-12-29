@@ -122,10 +122,14 @@ Ollama housekeeping: `docker exec lzs-ollama ollama list` /
 
 - ~~Pull the Granite model~~ — **done 2026-12-28** (`granite3.1-dense:2b` in
   `lzs-ollama`). The NER leg is live; see task 3 above.
-- ~~Service key inlined~~ — **done, see "Secrets broker (lux-broker)"**. The
-  three scheduled workflows now carry only the broker token; n8n still warns
-  `HARDCODED_CREDENTIALS` for that header (it is a scoped, rotatable token, not
-  the master key).
+- ~~Service key inlined~~ — **done, see "Secrets broker (lux-broker)"**.
+- ~~Broker token inlined in the schedules~~ — **done 2026-12-29**: all 11 HTTP
+  nodes in the three scheduled workflows (sweep `G6wTdsotocIRNiYy`, brief
+  `0aRnb6l5F0TdrRab`, reflection `feIwq5zxgUexiocS`) now use Generic → Header
+  Auth → the `lux-broker` credential, and the inline `Authorization` header is
+  gone. `validate_workflow` is clean (no `HARDCODED_CREDENTIALS`), each ran once
+  successfully and was republished. The token now lives only in the credential
+  (and in `.env.local` for `mac-cli`).
 - The inert `httpHeaderAuth` credential reference is still attached to the Aria
   webhook node (`authentication: none` makes it a no-op).
 - `0007` was needed because `lux.current_role()` had no EXECUTE grant for
