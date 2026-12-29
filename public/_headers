@@ -8,6 +8,14 @@
 /assets/*
   Cache-Control: public, max-age=604800
 
+# The service worker must always be revalidated — a week-long edge cache would
+# pin an old worker in browsers (Pages defaults static assets to s-maxage=604800).
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/offline
+  Cache-Control: public, max-age=0, must-revalidate
+
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
