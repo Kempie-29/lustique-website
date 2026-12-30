@@ -195,3 +195,30 @@ export async function renderInvoicePdf(
     return { ok: false, error: "Could not reach the PDF service." };
   }
 }
+
+/**
+ * "Pay now": asks lux-broker for a Yoco checkout of the invoice's outstanding
+ * balance (POST /payments/yoco/checkout, authorised by the client's own
+ * Supabase session). The caller sends the browser to redirectUrl.
+ */
+export async function startYocoCheckout(
+  invoiceId: string,
+  accessToken: string,
+): Promise<{ ok: boolean; redirectUrl?: string; error?: string }> {
+  try {
+    const res = await fetch(`${BROKER_URL}/payments/yoco/checkout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ invoice_id: invoiceId }),
+    });
+    const body = (await res.json().catch(() => null)) as
+      | { ok?: boolean; redirect_url?: string; error?: string }
+      | null;
+    if (!res.ok || !body?.ok || !body.redirect_url) {
+      return { ok: false, error: body?.error ?? "Could not start the card payment." };
+    }
+    return { ok: true, redirectUrl: body.redirect_url };
+  } catch {
+    return { ok: false, error: "Could not reach the payment service." };
+  }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Seo } from "@/components/Seo";
 import { Chat } from "@/components/Chat";
 import { StatusPill } from "@/components/dashboard/StatusPill";
@@ -8,15 +8,40 @@ import { useAuth } from "@/lib/auth/auth";
 import { useBookings } from "@/hooks/useBookings";
 import { fetchThreads, type Thread } from "@/lib/data/messages";
 import { STATUS_FLOW, statusLabel } from "@/lib/data/bookings";
-import { fetchInvoices, fetchPayments, paidFor, type InvoiceRow, type PaymentRow } from "@/lib/data/invoices";
+import {
+  fetchInvoices,
+  fetchPayments,
+  paidFor,
+  startYocoCheckout,
+  type InvoiceRow,
+  type PaymentRow,
+} from "@/lib/data/invoices";
 import { formatDate, formatZar } from "@/lib/format";
 
+const PAY_ERRORS: Record<string, string> = {
+  yoco_failed: "Yoco refused the payment — try again, or use EFT below.",
+  nothing_due: "That invoice is already settled.",
+  not_payable: "That invoice cannot be paid by card.",
+  forbidden: "That invoice is not on your account.",
+  no_yoco_key: "Card payments are not switched on yet — please use EFT.",
+};
+
+function payErrorText(code?: string): string {
+  return (code && PAY_ERRORS[code]) || code || "Could not start the card payment.";
+}
+
 export default function Portal() {
-  const { user, role, profile, isAdmin, isArtist } = useAuth();
+  const { user, session, role, profile, isAdmin, isArtist } = useAuth();
   const { requests, loading, error } = useBookings();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [search] = useSearchParams();
+  const [paying, setPaying] = useState<string | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+  const returnedPaid = search.get("paid");
+  const returnedCancelled = search.get("cancelled");
+  const returnedFailed = search.get("failed");
 
   useEffect(() => {
     if (!user) return;
@@ -34,10 +59,44 @@ export default function Portal() {
       });
   }, [user]);
 
+  // Back from Yoco: the payment is confirmed by webhook a moment later, so
+  // refresh the invoices twice — once quickly, once after a few seconds.
+  useEffect(() => {
+    if (!user || !returnedPaid) return;
+    const timers = [1500, 5000].map((ms) =>
+      window.setTimeout(() => {
+        void Promise.all([fetchInvoices(), fetchPayments()])
+          .then(([inv, pay]) => {
+            setInvoices(inv);
+            setPayments(pay);
+          })
+          .catch(() => {});
+      }, ms),
+    );
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [user, returnedPaid]);
+
   // Studio accounts belong in the dashboard.
   if (isAdmin || isArtist) return <Navigate to="/dashboard" replace />;
 
   const request = requests[0] ?? null;
+
+  const pay = async (invoice: InvoiceRow) => {
+    const token = session?.access_token;
+    if (!token) {
+      setPayError("Your session has expired — sign in again to pay.");
+      return;
+    }
+    setPaying(invoice.id);
+    setPayError(null);
+    const res = await startYocoCheckout(invoice.id, token);
+    if (!res.ok || !res.redirectUrl) {
+      setPaying(null);
+      setPayError(payErrorText(res.error));
+      return;
+    }
+    window.location.assign(res.redirectUrl);
+  };
 
   if (error) return <p className="dash__error">{error}</p>;
 
@@ -135,6 +194,18 @@ export default function Portal() {
 
           <div className="portal__panel">
             <h2>Invoices</h2>
+            {payError ? <p className="dash__error">{payError}</p> : null}
+            {returnedPaid ? (
+              <p className="dash__notice">
+                Payment received — thank you. It can take a minute to show on the invoice below.
+              </p>
+            ) : null}
+            {returnedCancelled ? (
+              <p className="muted">Card payment cancelled — nothing was charged.</p>
+            ) : null}
+            {returnedFailed ? (
+              <p className="dash__error">The card payment did not go through. Try again, or use EFT below.</p>
+            ) : null}
             {invoices.filter((invoice) => invoice.status !== "draft").length === 0 ? (
               <p className="muted">No invoices yet. When one is ready for you it will appear here.</p>
             ) : (
@@ -144,6 +215,7 @@ export default function Portal() {
                   .map((invoice) => {
                     const paid = paidFor(payments, invoice.id);
                     const balance = Math.max(invoice.total_cents - paid, 0);
+                    const payable = invoice.status === "sent" && balance >= 200;
                     return (
                       <li key={invoice.id} className="booking-card">
                         <strong>{invoice.number}</strong>
@@ -158,6 +230,20 @@ export default function Portal() {
                               ? `${formatZar(Math.round(paid / 100))} received · ${formatZar(Math.round(balance / 100))} outstanding`
                               : `${formatZar(Math.round(balance / 100))} outstanding`}
                         </p>
+                        {invoice.status === "sent" && balance > 0 && balance < 200 ? (
+                          <p className="booking-card__ref">
+                            Card payments start at R2.00 — please use EFT for this balance.
+                          </p>
+                        ) : null}
+                        {payable ? (
+                          <div className="btn-row">
+                            <Button size="sm" onClick={() => void pay(invoice)} disabled={paying !== null}>
+                              {paying === invoice.id
+                                ? "Opening Yoco…"
+                                : `Pay ${formatZar(Math.round(balance / 100))} by card`}
+                            </Button>
+                          </div>
+                        ) : null}
                         {invoice.status !== "paid" && invoice.bank_snapshot?.account ? (
                           <p className="booking-card__ref">
                             EFT: {invoice.bank_snapshot.bank} · {invoice.bank_snapshot.name} ·{" "}

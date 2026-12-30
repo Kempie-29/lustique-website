@@ -108,6 +108,18 @@ async function handle(request, env) {
       return pdf;
     }
 
+    // POST /payments/yoco/webhook — Yoco to us; authorised by the Standard
+    // Webhooks signature (webhook-id / -timestamp / -signature), not a token.
+    if (url.pathname === "/payments/yoco/webhook" && request.method === "POST") {
+      return await yocoWebhook(request, env);
+    }
+
+    // POST /payments/yoco/checkout — the portal Pay now. Authorised by the
+    // client session; only their own invoice can be paid.
+    if (url.pathname === "/payments/yoco/checkout" && request.method === "POST") {
+      return await yocoCheckout(request, env);
+    }
+
     const who = await identify(request, env);
     if (!who) return json({ error: "unauthorized" }, 401);
     const may = (scope) => who.scopes.includes(scope);
@@ -523,6 +535,183 @@ async function invoicePdf(request, env) {
   if (!patch.ok) return json({ error: "update_failed", status: patch.status }, 502);
 
   return json({ ok: true, pdf_url: pdfUrl, bytes: pdf.byteLength });
+}
+
+// ---- Yoco (P7) ----
+// YOCO_MODE picks test or live for new checkouts (default test). Webhooks are
+// verified with the secret that matches the event's own mode.
+function yocoMode(env) {
+  return String(env.YOCO_MODE || "test").toLowerCase() === "live" ? "live" : "test";
+}
+function siteOrigin(env, request) {
+  const list = String(
+    env.SITE_ORIGINS ||
+      "https://lustiqueco.co.za,https://www.lustiqueco.co.za,https://lustique-rebuild.pages.dev",
+  )
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const origin = request.headers.get("origin") || "";
+  return list.includes(origin) ? origin : list[0];
+}
+async function verifyUser(request, env) {
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) return null;
+  const who = await fetch(env.SUPABASE_URL + "/auth/v1/user", {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + token },
+  });
+  if (!who.ok) return null;
+  const user = await who.json().catch(() => null);
+  return user && user.id ? { id: user.id, email: String(user.email || "").toLowerCase() } : null;
+}
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+// POST /payments/yoco/checkout { invoice_id } -> { redirect_url }
+async function yocoCheckout(request, env) {
+  const user = await verifyUser(request, env);
+  if (!user) return json({ error: "unauthorized" }, 401);
+  const body = await request.json().catch(() => null);
+  const invoiceId = body ? String(body.invoice_id || "") : "";
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return json({ error: "bad_request" }, 400);
+  const invRes = await supa(
+    env,
+    "/rest/v1/invoices?select=id,number,client_email,request_id,total_cents,status&id=eq." + invoiceId,
+  );
+  const inv = (await invRes.json().catch(() => []))[0];
+  if (!inv) return json({ error: "not_found" }, 404);
+  if (inv.status === "void" || inv.status === "draft") return json({ error: "not_payable" }, 409);
+  // Only the client the invoice is for: client_email, or the request email.
+  let allowed = !!user.email && String(inv.client_email || "").toLowerCase() === user.email;
+  if (!allowed && inv.request_id) {
+    const reqRes = await supa(env, "/rest/v1/booking_requests?select=email&id=eq." + inv.request_id);
+    const reqRow = (await reqRes.json().catch(() => []))[0];
+    allowed = !!reqRow && String(reqRow.email || "").toLowerCase() === user.email;
+  }
+  if (!allowed) return json({ error: "forbidden" }, 403);
+  const payRes = await supa(
+    env,
+    "/rest/v1/payments?select=amount_cents&invoice_id=eq." + invoiceId + "&status=eq.paid",
+  );
+  const paid = (await payRes.json().catch(() => [])).reduce((s, p) => s + Number(p.amount_cents || 0), 0);
+  const amount = Math.max(Number(inv.total_cents || 0) - paid, 0);
+  if (amount <= 0) return json({ error: "nothing_due" }, 409);
+  const origin = siteOrigin(env, request);
+  const key = await secretValue(
+    yocoMode(env) === "live" ? env.YOCO_LIVE_SECRET_KEY : env.YOCO_TEST_SECRET_KEY,
+  );
+  if (!key) return json({ error: "no_yoco_key" }, 500);
+  const res = await fetch("https://payments.yoco.com/api/checkouts", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + key,
+      "Content-Type": "application/json",
+      "Idempotency-Key": "lux-" + invoiceId + "-" + amount,
+    },
+    body: JSON.stringify({
+      amount,
+      currency: "ZAR",
+      successUrl: origin + "/portal?paid=" + encodeURIComponent(inv.number || "1"),
+      cancelUrl: origin + "/portal?cancelled=1",
+      failureUrl: origin + "/portal?failed=1",
+      metadata: { invoice_id: invoiceId, invoice_number: inv.number || "" },
+      clientReferenceId: inv.number || invoiceId,
+    }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return json({ error: "yoco_failed", status: res.status, message: out.message || out.error || "failed" }, 502);
+  }
+  await supa(env, "/rest/v1/invoices?id=eq." + invoiceId, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ yoco_checkout_id: out.id }),
+  });
+  return json({ ok: true, checkout_id: out.id, redirect_url: out.redirectUrl, amount, mode: yocoMode(env) }, 201);
+}
+// POST /payments/yoco/webhook — Standard Webhooks signature, then record_payment.
+async function yocoWebhook(request, env) {
+  const raw = await request.text();
+  const id = request.headers.get("webhook-id") || "";
+  const ts = request.headers.get("webhook-timestamp") || "";
+  const sigHeader = request.headers.get("webhook-signature") || "";
+  if (!id || !ts || !sigHeader) return json({ error: "missing_signature" }, 400);
+  const age = Math.abs(Date.now() / 1000 - Number(ts));
+  if (!Number.isFinite(age) || age > 180) return json({ error: "stale" }, 400);
+  let event;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+  const payload = (event && event.payload) || {};
+  const mode = payload.mode === "live" ? "live" : "test";
+  const secretRaw = await secretValue(
+    mode === "live" ? env.YOCO_LIVE_WEBHOOK_SECRET : env.YOCO_TEST_WEBHOOK_SECRET,
+  );
+  if (!secretRaw) return json({ error: "no_webhook_secret", mode }, 500);
+  const hmacKey = await crypto.subtle.importKey(
+    "raw",
+    b64ToBytes(secretRaw.replace(/^whsec_/, "")),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", hmacKey, new TextEncoder().encode(id + "." + ts + "." + raw));
+  const expected = bytesToB64(new Uint8Array(mac));
+  const valid = sigHeader
+    .split(" ")
+    .map((part) => part.split(",")[1] || "")
+    .some((sig) => safeEqual(sig, expected));
+  if (!valid) return json({ error: "bad_signature" }, 401);
+  if (event.type !== "payment.succeeded" || payload.status !== "succeeded") {
+    return json({ ok: true, ignored: event.type || "unknown" }, 200);
+  }
+  const invoiceId = payload.metadata && payload.metadata.invoice_id;
+  const paymentId = String(payload.id || "");
+  const amount = Number(payload.amount || 0);
+  if (!/^[0-9a-f-]{36}$/i.test(String(invoiceId || "")) || !paymentId || amount <= 0) {
+    return json({ ok: true, ignored: "no_invoice" }, 200);
+  }
+  const seenRes = await supa(
+    env,
+    "/rest/v1/payments?select=id&reference=eq." + encodeURIComponent(paymentId) + "&limit=1",
+  );
+  const seen = (await seenRes.json().catch(() => []))[0];
+  if (seen) return json({ ok: true, duplicate: true }, 200);
+  const res = await supa(env, "/rest/v1/rpc/record_payment", {
+    method: "POST",
+    body: JSON.stringify({
+      p_invoice: invoiceId,
+      p_amount: amount,
+      p_method: "card",
+      p_reference: paymentId,
+      p_paid_at: new Date().toISOString(),
+      p_raw: event,
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => "")).slice(0, 200);
+    return json({ error: "record_failed", status: res.status, detail }, 502);
+  }
+  return json({ ok: true, recorded: true, invoice_id: invoiceId, amount }, 200);
 }
 
 function clamp(raw, fallback, min, max) {

@@ -247,3 +247,59 @@ PDF and `void`.
 
 
 
+
+## Yoco card payments (2026-12-30)
+
+**Broker (`workers/lux-broker/src/index.js`)**
+
+- `POST /payments/yoco/checkout {invoice_id}` — authorised by the client's Supabase
+  JWT (GoTrue `/auth/v1/user`). Only the invoice's own client may pay (the
+  `client_email`, or the request's email, must equal the session email). The
+  amount is the **outstanding balance** (`total_cents − paid`); a `draft` or `void`
+  invoice is refused, and so is anything under R2 (Yoco's floor). Creates the
+  Yoco checkout (`amount`, `currency: ZAR`, success/cancel/failure URLs from the
+  `SITE_ORIGINS` allowlist, `metadata.invoice_id`, idempotency key
+  `lux-<invoice>-<amount>`), stores `invoices.yoco_checkout_id`, returns
+  `{ redirect_url, checkout_id, amount, mode }`.
+- `POST /payments/yoco/webhook` — Standard Webhooks signature: HMAC-SHA256 over
+  `webhook-id.webhook-timestamp.<raw body>`, keyed by the base64-decoded `whsec_`
+  secret, compared (constant time) against the `v1,<sig>` entries in
+  `webhook-signature`; timestamps older/newer than 3 minutes are refused. The
+  secret is chosen by the event's own `payload.mode` (live/test). Only
+  `payment.succeeded` with `status: succeeded` is acted on; the invoice comes
+  from `payload.metadata.invoice_id`, and `record_payment(method: 'card',
+  reference: <payment id>)` is called as the service role. The same payment id is
+  recorded once (an existing `payments.reference` short-circuits as `duplicate`).
+
+**Worker secrets / vars** (values never in the repo):
+`YOCO_TEST_SECRET_KEY`, `YOCO_LIVE_SECRET_KEY` (already bound),
+`YOCO_TEST_WEBHOOK_SECRET`, `YOCO_LIVE_WEBHOOK_SECRET` (from the registration
+response, shown once). Var `YOCO_MODE` = `test` (default) or `live`; optional
+`SITE_ORIGINS` (comma list).
+
+**Yoco webhooks registered via the API** (POST `payments.yoco.com/api/webhooks`):
+`lux-broker test` → `sub_DLzA6O1JRJKSoefbo1TjlKxa` (test) and `lux-broker live` →
+`sub_4LVKW73wOBBhyMQUZPvuYWEB` (live), both to
+`https://lux-broker.summer-cake-2b02.workers.dev/payments/yoco/webhook` for
+`payment.succeeded` + `checkout.expired`. (An older `lustique-prod` subscription
+still points at a Supabase function — left alone.)
+
+**Portal** (`src/pages/portal/Portal.tsx`, `startYocoCheckout` in
+`src/lib/data/invoices.ts`) — an issued invoice with a balance of R2 or more gets
+"Pay R… by card"; below R2 the card button is hidden with an EFT note. Back from
+Yoco the portal reads `?paid=`, `?cancelled=`, `?failed=` and, on `paid`, refreshes
+invoices at 1.5 s and 5 s (the webhook lands a moment after the redirect). Error
+codes are mapped to plain text (`PAY_ERRORS`).
+
+**Verified end to end (test mode, then the rows were removed)**: invoice
+`LQ-INV-2612-0001` (R2) → checkout `ch_DLzA6O1yAXNcq0BtbrNfj3Qx` (redirect
+`https://c.yoco.com/checkout/…`, `mode: test`, `yoco_checkout_id` stamped) → a
+signed `payment.succeeded` → `{recorded: true}` → payment `200 card pay_t1`,
+invoice `paid`, audit `payment.recorded` + `invoice.paid`; the same webhook again
+→ `{duplicate: true}`; bad signature → `401`, no session → `401`, unknown invoice
+→ "no such invoice".
+
+**Notes**: Yoco's minimum is R2.00 ("You cannot process a payment for less than
+R2.00"). On a refusal the Worker's `message` is generic — Yoco sends the reason in
+`description`, which the Worker does not read yet; the portal maps `yoco_failed` to
+a friendly line instead.
